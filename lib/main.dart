@@ -273,7 +273,7 @@ class TodayScreen extends StatefulWidget {
 class _TodayScreenState extends State<TodayScreen> {
   int _selectedDayIndex = 3; // Sam 5 sélectionné par défaut
 
-  final List> _days = [
+  final List _days = [
     {'day': 'Mer', 'num': '2'},
     {'day': 'Jeu', 'num': '3'},
     {'day': 'Ven', 'num': '4'},
@@ -908,7 +908,7 @@ class ProfileScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final List> categories = [
+    final List _categories = [
       {'name': 'Sport', 'count': '4 saisies', 'icon': Icons.fitness_center, 'color': AppColors.primaryPink},
       {'name': 'Nutrition', 'count': '12 saisies', 'icon': Icons.restaurant, 'color': AppColors.warningOrange},
       {'name': 'Travail', 'count': '8 saisies', 'icon': Icons.work, 'color': AppColors.blueAccent},
@@ -953,9 +953,9 @@ class ProfileScreen extends StatelessWidget {
                 mainAxisSpacing: 12,
                 childAspectRatio: 1.5,
               ),
-              itemCount: categories.length,
+              itemCount: _categories.length,
               itemBuilder: (context, index) {
-                final cat = categories[index];
+                final cat = _categories[index];
                 return Container(
                   padding: const EdgeInsets.all(14),
                   decoration: BoxDecoration(
