@@ -1,0 +1,36 @@
+name: Build et Déploie PWA
+
+on:
+  push:
+    branches: [ main ]
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Récupérer le code
+        uses: actions/checkout@v4
+
+      - name: Installer Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+
+      - name: Installer les dépendances
+        run: flutter pub get
+
+      - name: Analyser le code
+        run: flutter analyze
+        continue-on-error: true
+
+      - name: Build Web PWA
+        run: flutter build web --release --base-href /tombdo/
+
+      - name: Déployer vers tombdo
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          personal_token: ${{ secrets.PWA_TOKEN }}
+          external_repository: patrice-mpale/tombdo
+          publish_branch: main
+          publish_dir: ./build/web
+          force_orphan: true

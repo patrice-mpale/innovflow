@@ -1,1019 +1,848 @@
 import 'package:flutter/material.dart';
 
 void main() {
-  runApp(const GoalTrackerApp());
+  runApp(const TombdoPwaApp());
 }
 
-// --- PALETTE DE COULEURS ---
-class AppColors {
-  static const Color background = Color(0xFF121214);
-  static const Color cardBackground = Color(0xFF1E1E22);
-  static const Color primaryPink = Color(0xFFD63864);
-  static const Color primaryPinkDark = Color(0xFF4A1D2B);
-  static const Color textPrimary = Color(0xFFF4F4F6);
-  static const Color textSecondary = Color(0xFF9E9EA7);
-  static const Color successGreen = Color(0xFF2E9E5B);
-  static const Color errorRed = Color(0xFFD9383A);
-  static const Color warningOrange = Color(0xFFD98A2B);
-  static const Color blueAccent = Color(0xFF3B66D4);
-  static const Color purpleAccent = Color(0xFF8A4FFF);
+// ============================================================================
+// UTILITAIRE SUPABASE : TRANSFORMATION NUMÉRO -> FAUX E-MAIL
+// ============================================================================
+/// Nettoie un numéro de téléphone et génère un e-mail synthétique déterministe
+/// pour l'authentification Supabase (ex: +243 812 345 678 -> 243812345678@tombdo.app).
+String phoneToFakeEmail(String rawPhone, {String defaultCountryCode = '243'}) {
+  String digits = rawPhone.replaceAll(RegExp(r'[^0-9]'), '');
+  if (digits.isEmpty) {
+    return 'client@tombdo.app';
+  }
+
+  // Si l'utilisateur saisit un numéro local commençant par 0 (ex: 0812345678),
+  // on remplace le 0 initial par l'indicatif pays (ex: 243).
+  if (digits.startsWith('0')) {
+    digits = '$defaultCountryCode${digits.substring(1)}';
+  }
+
+  return '$digits@tombdo.app';
 }
 
-class GoalTrackerApp extends StatelessWidget {
-  const GoalTrackerApp({super.key});
+class TombdoPwaApp extends StatelessWidget {
+  const TombdoPwaApp({super.key});
 
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Objectifs & Process',
+      title: 'Tombdo',
       debugShowCheckedModeBanner: false,
-      theme: ThemeData.dark().copyWith(
-        scaffoldBackgroundColor: AppColors.background,
-        primaryColor: AppColors.primaryPink,
-        colorScheme: const ColorScheme.dark(
-          primary: AppColors.primaryPink,
-          surface: AppColors.cardBackground,
-        ),
-        appBarTheme: const AppBarTheme(
-          backgroundColor: AppColors.background,
-          elevation: 0,
-          titleTextStyle: TextStyle(
-            color: AppColors.textPrimary,
-            fontSize: 24,
-            fontWeight: FontWeight.bold,
-          ),
-        ),
+      theme: ThemeData(
+        colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF0284C7)),
+        useMaterial3: true,
       ),
-      home: const MainNavigationScreen(),
+      home: const LoginScreen(),
     );
   }
 }
 
-// --- MODÈLES DE DONNÉES ---
-enum TaskStatus { pending, completed, failed }
-
-class DailyTask {
-  final String id;
-  final String title;
-  final String subtitle;
-  final IconData icon;
-  final Color iconBgColor;
-  TaskStatus status;
-
-  DailyTask({
-    required this.id,
-    required this.title,
-    required this.subtitle,
-    required this.icon,
-    required this.iconBgColor,
-    this.status = TaskStatus.pending,
-  });
-}
-
-class MonthlyGoal {
-  final String id;
-  final String title;
-  final String process;
-  final String category;
-  final IconData categoryIcon;
-  final Color categoryColor;
-  final double progress; // 0.0 à 1.0
-
-  MonthlyGoal({
-    required this.id,
-    required this.title,
-    required this.process,
-    required this.category,
-    required this.categoryIcon,
-    required this.categoryColor,
-    required this.progress,
-  });
-}
-
-class HabitItem {
-  final String title;
-  final String frequency;
-  final int streak;
-  final int successRate;
-  final IconData icon;
-  final Color iconColor;
-  final List<int> weekStatus; // 0: vide, 1: vert, 2: orange, 3: rouge
-
-  HabitItem({
-    required this.title,
-    required this.frequency,
-    required this.streak,
-    required this.successRate,
-    required this.icon,
-    required this.iconColor,
-    required this.weekStatus,
-  });
-}
-
-// --- NAVIGATION PRINCIPALE ---
-class MainNavigationScreen extends StatefulWidget {
-  const MainNavigationScreen({super.key});
+// ============================================================================
+// 1. ÉCRAN DE CONNEXION / INSCRIPTION (LOGIN - TOMBDO)
+// ============================================================================
+class LoginScreen extends StatefulWidget {
+  const LoginScreen({super.key});
 
   @override
-  State<MainNavigationScreen> createState() => _MainNavigationScreenState();
+  State<LoginScreen> createState() => _LoginScreenState();
 }
 
-class _MainNavigationScreenState extends State<MainNavigationScreen> {
-  int _currentIndex = 0;
+class _LoginScreenState extends State<LoginScreen> {
+  final _usernameController = TextEditingController();
+  final _phoneController = TextEditingController();
+  final _avenueController = TextEditingController();
+  final _numberController = TextEditingController();
+  final _floorController = TextEditingController(text: '0');
+  final _formKey = GlobalKey<FormState>();
 
-  // Données initiales inspirées de tes captures
-  final List<MonthlyGoal> _goals = [
-    MonthlyGoal(
-      id: '1',
-      title: 'Se muscler le dos et les épaules',
-      process: 'Trouver une salle, faire des exercices 2x par semaine',
-      category: 'Sport & Santé',
-      categoryIcon: Icons.fitness_center,
-      categoryColor: AppColors.primaryPink,
-      progress: 0.50,
-    ),
-    MonthlyGoal(
-      id: '2',
-      title: 'Prendre 2 kg',
-      process: 'Manger au moins 3 fois par jour, ne pas sauter de repas',
-      category: 'Nutrition',
-      categoryIcon: Icons.restaurant,
-      categoryColor: AppColors.warningOrange,
-      progress: 0.30,
-    ),
-    MonthlyGoal(
-      id: '3',
-      title: 'Valider l\'appli MVP',
-      process: 'Tester l\'application auprès des gérants de salon pendant 2 semaines',
-      category: 'Travail',
-      categoryIcon: Icons.work,
-      categoryColor: AppColors.blueAccent,
-      progress: 0.10,
-    ),
-  ];
+  void _submitLogin() {
+    if (!_formKey.currentState!.validate()) return;
 
-  final List<DailyTask> _dailyTasks = [
-    DailyTask(
-      id: 't1',
-      title: 'Muscler dos & épaules',
-      subtitle: 'Tâche liée',
-      icon: Icons.directions_bike,
-      iconBgColor: AppColors.blueAccent,
-      status: TaskStatus.pending,
-    ),
-    DailyTask(
-      id: 't2',
-      title: 'Manger 3 repas',
-      subtitle: 'Habitude liée',
-      icon: Icons.home,
-      iconBgColor: AppColors.warningOrange,
-      status: TaskStatus.completed,
-    ),
-    DailyTask(
-      id: 't3',
-      title: 'Tester l\'appli MVP',
-      subtitle: 'Tâche liée',
-      icon: Icons.access_time_filled,
-      iconBgColor: AppColors.primaryPink,
-      status: TaskStatus.failed,
-    ),
-    DailyTask(
-      id: 't4',
-      title: 'Bilan journalier',
-      subtitle: 'Habitude',
-      icon: Icons.wb_sunny,
-      iconBgColor: AppColors.blueAccent,
-      status: TaskStatus.completed,
-    ),
-  ];
+    final String username = _usernameController.text.trim();
+    final String phone = _phoneController.text.trim();
+    final String avenue = _avenueController.text.trim();
+    final String streetNumber = _numberController.text.trim();
+    final int floor = int.tryParse(_floorController.text.trim()) ?? 0;
+    final String fakeEmail = phoneToFakeEmail(phone);
 
-  void _addGoal(MonthlyGoal newGoal) {
-    setState(() {
-      _goals.insert(0, newGoal);
-    });
+    // TODO: Connecter ici à Supabase Auth + insertion/mise à jour du profil client :
+    // - email synthétique : fakeEmail
+    // - metadata / profil : username, phone, avenue, streetNumber, floor
+
+    Navigator.of(context).pushReplacement(
+      MaterialPageRoute(
+        builder: (_) => HomeScreen(
+          username: username,
+          phone: phone,
+          fakeEmail: fakeEmail,
+          avenue: avenue,
+          streetNumber: streetNumber,
+          floor: floor,
+        ),
+      ),
+    );
+  }
+
+  @override
+  void dispose() {
+    _usernameController.dispose();
+    _phoneController.dispose();
+    _avenueController.dispose();
+    _numberController.dispose();
+    _floorController.dispose();
+    super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final List<Widget> screens = [
-      TodayScreen(tasks: _dailyTasks),
-      const HabitsScreen(),
-      MonthlyGoalsScreen(goals: _goals, onAddGoal: _addGoal),
-      const ProfileScreen(),
+    return Scaffold(
+      backgroundColor: const Color(0xFFF0F9FF),
+      body: Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(24),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 440),
+            child: Card(
+              elevation: 2,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(16),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Form(
+                  key: _formKey,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      const Icon(
+                        Icons.water_drop_rounded,
+                        size: 56,
+                        color: Color(0xFF0284C7),
+                      ),
+                      const SizedBox(height: 10),
+                      const Text(
+                        'Tombdo',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 28,
+                          fontWeight: FontWeight.bold,
+                          color: Color(0xFF0284C7),
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      const Text(
+                        'Renseignez vos coordonnées pour commander',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(color: Colors.black54),
+                      ),
+                      const SizedBox(height: 22),
+
+                      // Nom utilisateur
+                      TextFormField(
+                        controller: _usernameController,
+                        textInputAction: TextInputAction.next,
+                        decoration: const InputDecoration(
+                          labelText: 'Nom utilisateur',
+                          border: OutlineInputBorder(),
+                          prefixIcon: Icon(Icons.person_outline),
+                        ),
+                        validator: (value) {
+                          if (value == null || value.trim().isEmpty) {
+                            return 'Veuillez entrer votre nom utilisateur';
+                          }
+                          return null;
+                        },
+                      ),
+                      const SizedBox(height: 14),
+
+                      // Numéro de téléphone
+                      TextFormField(
+                        controller: _phoneController,
+                        keyboardType: TextInputType.phone,
+                        textInputAction: TextInputAction.next,
+                        decoration: const InputDecoration(
+                          labelText: 'Numéro de téléphone',
+                          hintText: 'Ex: 0812345678 ou +243812345678',
+                          border: OutlineInputBorder(),
+                          prefixIcon: Icon(Icons.phone_outlined),
+                        ),
+                        validator: (value) {
+                          final digits =
+                              (value ?? '').replaceAll(RegExp(r'[^0-9]'), '');
+                          if (digits.length < 8) {
+                            return 'Veuillez entrer un numéro de téléphone valide';
+                          }
+                          return null;
+                        },
+                      ),
+                      const SizedBox(height: 14),
+
+                      // Avenue
+                      TextFormField(
+                        controller: _avenueController,
+                        textInputAction: TextInputAction.next,
+                        decoration: const InputDecoration(
+                          labelText: 'Avenue',
+                          border: OutlineInputBorder(),
+                          prefixIcon: Icon(Icons.signpost_outlined),
+                        ),
+                        validator: (value) {
+                          if (value == null || value.trim().isEmpty) {
+                            return 'Veuillez entrer l\'avenue';
+                          }
+                          return null;
+                        },
+                      ),
+                      const SizedBox(height: 14),
+
+                      // N° et Étage côte à côte
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(
+                            flex: 2,
+                            child: TextFormField(
+                              controller: _numberController,
+                              textInputAction: TextInputAction.next,
+                              decoration: const InputDecoration(
+                                labelText: 'N°',
+                                border: OutlineInputBorder(),
+                                prefixIcon: Icon(Icons.tag),
+                              ),
+                              validator: (value) {
+                                if (value == null || value.trim().isEmpty) {
+                                  return 'N° requis';
+                                }
+                                return null;
+                              },
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            flex: 3,
+                            child: TextFormField(
+                              controller: _floorController,
+                              keyboardType: TextInputType.number,
+                              textInputAction: TextInputAction.done,
+                              decoration: const InputDecoration(
+                                labelText: 'Étage de l\'appartement',
+                                helperText: '0 si vous êtes au rez-de-chaussée',
+                                border: OutlineInputBorder(),
+                                prefixIcon: Icon(Icons.layers_outlined),
+                              ),
+                              validator: (value) {
+                                final parsed = int.tryParse((value ?? '').trim());
+                                if (parsed == null || parsed < 0) {
+                                  return 'Entrez 0 ou un étage valide';
+                                }
+                                return null;
+                              },
+                            ),
+                          ),
+                        ],
+                      ),
+
+                      const SizedBox(height: 22),
+                      FilledButton(
+                        onPressed: _submitLogin,
+                        style: FilledButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(vertical: 14),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                        ),
+                        child: const Text(
+                          'Continuer',
+                          style: TextStyle(fontSize: 16),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// ============================================================================
+// DONNÉES DE CATALOGUE
+// ============================================================================
+enum WaterModelType {
+  bidon5L('Bidon 5L'),
+  paquet12('Paquet 12 bouteilles'),
+  bidonFontaine('Bidon fontaine'),
+  autre('Autre');
+
+  final String label;
+  const WaterModelType(this.label);
+}
+
+const Map<WaterModelType, Map<String, int>> kCatalogPrices = {
+  WaterModelType.bidon5L: {
+    'Tout': 2500, // Prix unitaire exemple à ajuster selon votre tarif
+  },
+  WaterModelType.paquet12: {
+    'Swissta': 7000,
+    'Eden': 5500,
+    'We': 5500,
+  },
+  WaterModelType.bidonFontaine: {
+    'Swissta': 8000, // Prix unitaire exemple à ajuster selon votre tarif
+    'Eden': 7500,
+  },
+};
+
+// ============================================================================
+// 2. ÉCRAN PRINCIPAL
+// ============================================================================
+class HomeScreen extends StatefulWidget {
+  final String username;
+  final String phone;
+  final String fakeEmail;
+  final String avenue;
+  final String streetNumber;
+  final int floor;
+
+  const HomeScreen({
+    super.key,
+    required this.username,
+    required this.phone,
+    required this.fakeEmail,
+    required this.avenue,
+    required this.streetNumber,
+    required this.floor,
+  });
+
+  @override
+  State<HomeScreen> createState() => _HomeScreenState();
+}
+
+class _HomeScreenState extends State<HomeScreen> {
+  WaterModelType? _selectedModel;
+
+  void _openOrderDialog() {
+    if (_selectedModel == null) return;
+
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => OrderPopupDialog(
+        initialModel: _selectedModel!,
+        username: widget.username,
+        phone: widget.phone,
+        fakeEmail: widget.fakeEmail,
+        avenue: widget.avenue,
+        streetNumber: widget.streetNumber,
+        floor: widget.floor,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cards = [
+      (
+        type: WaterModelType.bidon5L,
+        title: 'Bidon 5L',
+        icon: Icons.local_drink_outlined,
+        isAdd: false,
+      ),
+      (
+        type: WaterModelType.paquet12,
+        title: 'Paquet 12 bouteilles',
+        icon: Icons.inventory_2_outlined,
+        isAdd: false,
+      ),
+      (
+        type: WaterModelType.bidonFontaine,
+        title: 'Bidon fontaine',
+        icon: Icons.water_damage_outlined,
+        isAdd: false,
+      ),
+      (
+        type: WaterModelType.autre,
+        title: 'Autre',
+        icon: Icons.add_circle_outline,
+        isAdd: true,
+      ),
     ];
 
     return Scaffold(
-      body: SafeArea(child: screens[_currentIndex]),
-      bottomNavigationBar: Container(
-        decoration: const BoxDecoration(
-          color: AppColors.background,
-          border: Border(top: BorderSide(color: Color(0xFF252529), width: 1)),
-        ),
-        padding: const EdgeInsets.symmetric(vertical: 8),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.spaceAround,
-          children: [
-            _buildNavItem(0, Icons.fact_check_outlined, 'Aujourd\'hui'),
-            _buildNavItem(1, Icons.workspace_premium_outlined, 'Habitudes'),
-            _buildNavItem(2, Icons.track_changes, 'Objectifs'),
-            _buildNavItem(3, Icons.person_outline, 'Profil'),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildNavItem(int index, IconData icon, String label) {
-    final bool isSelected = _currentIndex == index;
-    return GestureDetector(
-      onTap: () => setState(() => _currentIndex = index),
-      behavior: HitTestBehavior.opaque,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 6),
-            decoration: BoxDecoration(
-              color: isSelected ? AppColors.primaryPinkDark : Colors.transparent,
-              borderRadius: BorderRadius.circular(20),
-            ),
-            child: Icon(
-              icon,
-              color: isSelected ? AppColors.primaryPink : AppColors.textSecondary,
-              size: 24,
-            ),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            label,
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: isSelected ? FontWeight.w600 : FontWeight.normal,
-              color: isSelected ? AppColors.primaryPink : AppColors.textSecondary,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-// ============================================================================
-// ÉCRAN 1 : AUJOURD'HUI (Suivi Quotidien)
-// ============================================================================
-class TodayScreen extends StatefulWidget {
-  final List<DailyTask> tasks;
-
-  const TodayScreen({super.key, required this.tasks});
-
-  @override
-  State<TodayScreen> createState() => _TodayScreenState();
-}
-
-class _TodayScreenState extends State<TodayScreen> {
-  int _selectedDayIndex = 3; // Sam 5 sélectionné par défaut
-
-  final List _days = [
-    {'day': 'Mer', 'num': '2'},
-    {'day': 'Jeu', 'num': '3'},
-    {'day': 'Ven', 'num': '4'},
-    {'day': 'Sam', 'num': '5'},
-    {'day': 'Dim', 'num': '6'},
-    {'day': 'Lun', 'num': '7'},
-  ];
-
-  void _cycleTaskStatus(DailyTask task) {
-    setState(() {
-      if (task.status == TaskStatus.pending) {
-        task.status = TaskStatus.completed;
-      } else if (task.status == TaskStatus.completed) {
-        task.status = TaskStatus.failed;
-      } else {
-        task.status = TaskStatus.pending;
-      }
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
       appBar: AppBar(
-        title: const Text('Aujourd\'hui'),
+        title: const Text('Tombdo'),
         actions: [
-          IconButton(icon: const Icon(Icons.search), onPressed: () {}),
-          IconButton(icon: const Icon(Icons.calendar_today_outlined), onPressed: () {}),
+          IconButton(
+            tooltip: 'Déconnexion',
+            icon: const Icon(Icons.logout),
+            onPressed: () {
+              Navigator.of(context).pushReplacement(
+                MaterialPageRoute(builder: (_) => const LoginScreen()),
+              );
+            },
+          ),
         ],
       ),
-      body: Column(
-        children: [
-          // Carrousel des jours
-          SizedBox(
-            height: 75,
-            child: ListView.builder(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              itemCount: _days.length,
-              itemBuilder: (context, index) {
-                final bool isSelected = _selectedDayIndex == index;
-                return GestureDetector(
-                  onTap: () => setState(() => _selectedDayIndex = index),
-                  child: Container(
-                    width: 56,
-                    margin: const EdgeInsets.symmetric(horizontal: 5, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: isSelected ? AppColors.primaryPink : AppColors.cardBackground,
-                      borderRadius: BorderRadius.circular(16),
+      body: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 600),
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              children: [
+                Expanded(
+                  child: GridView.builder(
+                    itemCount: cards.length,
+                    gridDelegate:
+                        const SliverGridDelegateWithFixedCrossAxisCount(
+                      crossAxisCount: 2,
+                      crossAxisSpacing: 14,
+                      mainAxisSpacing: 14,
+                      childAspectRatio: 1.05,
                     ),
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Text(
-                          _days[index]['day']!,
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: isSelected ? Colors.white : AppColors.textSecondary,
-                          ),
-                        ),
-                        const SizedBox(height: 6),
-                        Text(
-                          _days[index]['num']!,
-                          style: TextStyle(
-                            fontSize: 18,
-                            fontWeight: FontWeight.bold,
-                            color: isSelected ? Colors.white : AppColors.textPrimary,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                );
-              },
-            ),
-          ),
-          const Divider(color: Color(0xFF252529), height: 20),
-          // Liste des tâches / process du jour
-          Expanded(
-            child: ListView.separated(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-              itemCount: widget.tasks.length,
-              separatorBuilder: (_, __) => const SizedBox(height: 14),
-              itemBuilder: (context, index) {
-                final task = widget.tasks[index];
-                return InkWell(
-                  onTap: () => _cycleTaskStatus(task),
-                  borderRadius: BorderRadius.circular(14),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 6),
-                    child: Row(
-                      children: [
-                        Container(
-                          width: 44,
-                          height: 44,
+                    itemBuilder: (context, index) {
+                      final item = cards[index];
+                      final isSelected = _selectedModel == item.type;
+
+                      return InkWell(
+                        borderRadius: BorderRadius.circular(14),
+                        onTap: () {
+                          setState(() {
+                            _selectedModel = item.type;
+                          });
+                        },
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 160),
                           decoration: BoxDecoration(
-                            color: task.iconBgColor,
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          child: Icon(task.icon, color: Colors.white, size: 22),
-                        ),
-                        const SizedBox(width: 14),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                task.title,
-                                style: const TextStyle(
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.w600,
-                                  color: AppColors.textPrimary,
-                                ),
+                            color: isSelected
+                                ? const Color(0xFFE0F2FE)
+                                : Colors.white,
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(
+                              color: isSelected
+                                  ? const Color(0xFF0284C7)
+                                  : Colors.grey.shade300,
+                              width: isSelected ? 2.5 : 1,
+                            ),
+                            boxShadow: [
+                              BoxShadow(
+                                color: Colors.black.withOpacity(0.04),
+                                blurRadius: 8,
+                                offset: const Offset(0, 3),
                               ),
-                              const SizedBox(height: 3),
+                            ],
+                          ),
+                          padding: const EdgeInsets.all(12),
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(
+                                item.icon,
+                                size: 42,
+                                color: isSelected
+                                    ? const Color(0xFF0284C7)
+                                    : Colors.black87,
+                              ),
+                              const SizedBox(height: 10),
                               Text(
-                                task.subtitle,
-                                style: const TextStyle(
-                                  fontSize: 12,
-                                  color: AppColors.textSecondary,
+                                item.title,
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: isSelected
+                                      ? FontWeight.bold
+                                      : FontWeight.w600,
                                 ),
                               ),
                             ],
                           ),
                         ),
-                        _buildStatusIndicator(task.status),
-                      ],
+                      );
+                    },
+                  ),
+                ),
+                const SizedBox(height: 16),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton(
+                    onPressed: _selectedModel == null ? null : _openOrderDialog,
+                    style: FilledButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(vertical: 16),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                    child: const Text(
+                      'Commander',
+                      style: TextStyle(
+                        fontSize: 17,
+                        fontWeight: FontWeight.bold,
+                      ),
                     ),
                   ),
-                );
-              },
+                ),
+              ],
             ),
           ),
-        ],
-      ),
-      floatingActionButton: FloatingActionButton(
-        backgroundColor: AppColors.primaryPink,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        onPressed: () {
-          // Action pour ajouter une tâche rapide
-        },
-        child: const Icon(Icons.add, color: Colors.white, size: 28),
+        ),
       ),
     );
-  }
-
-  Widget _buildStatusIndicator(TaskStatus status) {
-    switch (status) {
-      case TaskStatus.completed:
-        return Container(
-          width: 30,
-          height: 30,
-          decoration: const BoxDecoration(
-            color: AppColors.successGreen,
-            shape: BoxShape.circle,
-          ),
-          child: const Icon(Icons.check, color: Colors.black, size: 18),
-        );
-      case TaskStatus.failed:
-        return Container(
-          width: 30,
-          height: 30,
-          decoration: const BoxDecoration(
-            color: AppColors.errorRed,
-            shape: BoxShape.circle,
-          ),
-          child: const Icon(Icons.close, color: Colors.black, size: 18),
-        );
-      case TaskStatus.pending:
-        return Container(
-          width: 30,
-          height: 30,
-          decoration: BoxDecoration(
-            color: AppColors.cardBackground,
-            shape: BoxShape.circle,
-            border: Border.all(color: AppColors.textSecondary, width: 1.5),
-          ),
-        );
-    }
   }
 }
 
 // ============================================================================
-// ÉCRAN 2 : OBJECTIFS DU MOIS & PROCESS
+// 3. POP-UP : COMMANDER / PROPOSER UN MODÈLE
 // ============================================================================
-class MonthlyGoalsScreen extends StatelessWidget {
-  final List<MonthlyGoal> goals;
-  final Function(MonthlyGoal) onAddGoal;
+class OrderPopupDialog extends StatefulWidget {
+  final WaterModelType initialModel;
+  final String username;
+  final String phone;
+  final String fakeEmail;
+  final String avenue;
+  final String streetNumber;
+  final int floor;
 
-  const MonthlyGoalsScreen({
+  const OrderPopupDialog({
     super.key,
-    required this.goals,
-    required this.onAddGoal,
+    required this.initialModel,
+    required this.username,
+    required this.phone,
+    required this.fakeEmail,
+    required this.avenue,
+    required this.streetNumber,
+    required this.floor,
   });
 
-  void _showAddGoalBottomSheet(BuildContext context) {
-    final titleController = TextEditingController();
-    final processController = TextEditingController();
-    String selectedCategory = 'Sport & Santé';
+  @override
+  State<OrderPopupDialog> createState() => _OrderPopupDialogState();
+}
 
-    showModalBottomSheet(
+class _OrderPopupDialogState extends State<OrderPopupDialog> {
+  late WaterModelType _selectedModel;
+  String? _selectedBrand;
+  int _unitPrice = 0;
+  int _quantity = 1;
+
+  // Contrôleurs utilisés lorsque le modèle est "Autre"
+  final _customModelController = TextEditingController();
+  final _customBrandController = TextEditingController();
+  final _customUnitPriceController = TextEditingController();
+  final _quantityController = TextEditingController(text: '1');
+
+  bool get _isOther => _selectedModel == WaterModelType.autre;
+
+  @override
+  void initState() {
+    super.initState();
+    _selectedModel = widget.initialModel;
+    _applyPresetForModel(_selectedModel);
+
+    _customUnitPriceController.addListener(_onCustomPriceChanged);
+    _quantityController.addListener(_onQuantityChanged);
+  }
+
+  void _applyPresetForModel(WaterModelType model) {
+    if (model == WaterModelType.autre) {
+      _selectedBrand = null;
+      _unitPrice = int.tryParse(_customUnitPriceController.text) ?? 0;
+      return;
+    }
+
+    final brandsMap = kCatalogPrices[model] ?? {};
+    final firstBrand = brandsMap.keys.isNotEmpty ? brandsMap.keys.first : null;
+    _selectedBrand = firstBrand;
+    _unitPrice = firstBrand != null ? (brandsMap[firstBrand] ?? 0) : 0;
+  }
+
+  void _onBrandChanged(String? brand) {
+    if (brand == null) return;
+    final brandsMap = kCatalogPrices[_selectedModel] ?? {};
+    setState(() {
+      _selectedBrand = brand;
+      _unitPrice = brandsMap[brand] ?? 0;
+    });
+  }
+
+  void _onCustomPriceChanged() {
+    if (!_isOther) return;
+    setState(() {
+      _unitPrice = int.tryParse(_customUnitPriceController.text) ?? 0;
+    });
+  }
+
+  void _onQuantityChanged() {
+    final parsed = int.tryParse(_quantityController.text);
+    setState(() {
+      _quantity = (parsed != null && parsed > 0) ? parsed : 0;
+    });
+  }
+
+  void _updateQuantityStep(int delta) {
+    final next = (_quantity + delta) < 1 ? 1 : (_quantity + delta);
+    _quantityController.text = next.toString();
+  }
+
+  int get _totalPrice => _unitPrice * _quantity;
+
+  bool get _canValidate {
+    if (_quantity <= 0) return false;
+    if (_isOther) {
+      return _customModelController.text.trim().isNotEmpty &&
+          _customBrandController.text.trim().isNotEmpty &&
+          _unitPrice > 0;
+    }
+    return _selectedBrand != null && _unitPrice > 0;
+  }
+
+  void _validate() {
+    if (!_canValidate) return;
+
+    final message = _isOther
+        ? 'Votre commande sera analysée et ce modèle proposé sera ajouté sous peu. Merci pour vos retours'
+        : 'Votre commande est en traitement, vous serez livré dans les 5 prochaines minutes';
+
+    // TODO: Envoyer vers Supabase (table orders) avec :
+    // - client : widget.username, widget.phone, widget.fakeEmail
+    // - adresse : widget.avenue, widget.streetNumber, widget.floor
+    // - produit : model, brand, unitPrice, quantity, totalPrice
+
+    Navigator.of(context).pop();
+
+    showDialog(
       context: context,
-      isScrollControlled: true,
-      backgroundColor: AppColors.cardBackground,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      builder: (ctx) {
-        return Padding(
-          padding: EdgeInsets.only(
-            bottom: MediaQuery.of(ctx).viewInsets.bottom + 20,
-            left: 20,
-            right: 20,
-            top: 24,
+      builder: (_) => AlertDialog(
+        title: Text(_isOther ? 'Proposition envoyée' : 'Commande confirmée'),
+        content: Text(message),
+        actions: [
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('OK'),
           ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  void dispose() {
+    _customModelController.dispose();
+    _customBrandController.dispose();
+    _customUnitPriceController.dispose();
+    _quantityController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final availableBrands = _isOther
+        ? <String>[]
+        : (kCatalogPrices[_selectedModel]?.keys.toList() ?? <String>[]);
+
+    return AlertDialog(
+      title: Text(_isOther ? 'Proposer un modèle' : 'Commander'),
+      content: SingleChildScrollView(
+        child: SizedBox(
+          width: 380,
           child: Column(
             mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              // MODÈLE
               const Text(
-                'Nouvel Objectif Mensuel',
-                style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+                'Modèle',
+                style: TextStyle(fontWeight: FontWeight.w600),
               ),
-              const SizedBox(height: 16),
-              TextField(
-                controller: titleController,
-                decoration: InputDecoration(
-                  labelText: 'Objectif (ex: Prendre 2 kg)',
-                  filled: true,
-                  fillColor: AppColors.background,
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(12),
-                    borderSide: BorderSide.none,
+              const SizedBox(height: 6),
+              DropdownButtonFormField<WaterModelType>(
+                value: _selectedModel,
+                decoration: const InputDecoration(
+                  border: OutlineInputBorder(),
+                  isDense: true,
+                ),
+                items: WaterModelType.values
+                    .map(
+                      (m) => DropdownMenuItem(
+                        value: m,
+                        child: Text(m.label),
+                      ),
+                    )
+                    .toList(),
+                onChanged: (value) {
+                  if (value == null) return;
+                  setState(() {
+                    _selectedModel = value;
+                    _applyPresetForModel(value);
+                  });
+                },
+              ),
+
+              if (_isOther) ...[
+                const SizedBox(height: 12),
+                TextFormField(
+                  controller: _customModelController,
+                  onChanged: (_) => setState(() {}),
+                  decoration: const InputDecoration(
+                    labelText: 'Nom du modèle proposé',
+                    border: OutlineInputBorder(),
+                    isDense: true,
                   ),
                 ),
-              ),
+              ],
+
               const SizedBox(height: 12),
-              TextField(
-                controller: processController,
-                maxLines: 2,
-                decoration: InputDecoration(
-                  labelText: 'Processus à mettre en place (ex: 3 repas/jour)',
-                  filled: true,
-                  fillColor: AppColors.background,
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(12),
-                    borderSide: BorderSide.none,
+
+              // MARQUE
+              const Text(
+                'Marque',
+                style: TextStyle(fontWeight: FontWeight.w600),
+              ),
+              const SizedBox(height: 6),
+              if (_isOther)
+                TextFormField(
+                  controller: _customBrandController,
+                  onChanged: (_) => setState(() {}),
+                  decoration: const InputDecoration(
+                    labelText: 'Marque',
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                )
+              else
+                DropdownButtonFormField<String>(
+                  value: _selectedBrand,
+                  decoration: const InputDecoration(
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                  items: availableBrands
+                      .map(
+                        (brand) => DropdownMenuItem(
+                          value: brand,
+                          child: Text(brand),
+                        ),
+                      )
+                      .toList(),
+                  // Pour "Bidon 5L", une seule option ("Tout") est disponible
+                  onChanged:
+                      _selectedModel == WaterModelType.bidon5L ? null : _onBrandChanged,
+                ),
+
+              const SizedBox(height: 12),
+
+              // PRIX UNITAIRE (non modifiable sauf pour "Autre")
+              const Text(
+                'Prix unitaire',
+                style: TextStyle(fontWeight: FontWeight.w600),
+              ),
+              const SizedBox(height: 6),
+              if (_isOther)
+                TextFormField(
+                  controller: _customUnitPriceController,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(
+                    hintText: 'Ex: 6000',
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                )
+              else
+                TextFormField(
+                  key: ValueKey('unit_price_${_selectedModel.name}_$_selectedBrand'),
+                  initialValue: _unitPrice.toString(),
+                  readOnly: true,
+                  enabled: false,
+                  decoration: const InputDecoration(
+                    border: OutlineInputBorder(),
+                    filled: true,
+                    isDense: true,
                   ),
                 ),
+
+              const SizedBox(height: 12),
+
+              // QUANTITÉ
+              const Text(
+                'Quantité',
+                style: TextStyle(fontWeight: FontWeight.w600),
               ),
-              const SizedBox(height: 20),
-              SizedBox(
-                width: double.infinity,
-                height: 50,
-                child: ElevatedButton(
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: AppColors.primaryPink,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14),
+              const SizedBox(height: 6),
+              Row(
+                children: [
+                  IconButton.outlined(
+                    onPressed: () => _updateQuantityStep(-1),
+                    icon: const Icon(Icons.remove),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: TextFormField(
+                      controller: _quantityController,
+                      keyboardType: TextInputType.number,
+                      textAlign: TextAlign.center,
+                      decoration: const InputDecoration(
+                        border: OutlineInputBorder(),
+                        isDense: true,
+                      ),
                     ),
                   ),
-                  onPressed: () {
-                    if (titleController.text.isNotEmpty &&
-                        processController.text.isNotEmpty) {
-                      onAddGoal(
-                        MonthlyGoal(
-                          id: DateTime.now().toString(),
-                          title: titleController.text,
-                          process: processController.text,
-                          category: selectedCategory,
-                          categoryIcon: Icons.flag,
-                          categoryColor: AppColors.primaryPink,
-                          progress: 0.0,
-                        ),
-                      );
-                      Navigator.pop(ctx);
-                    }
-                  },
-                  child: const Text(
-                    'Enregistrer l\'objectif',
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontSize: 16,
-                      fontWeight: FontWeight.bold,
-                    ),
+                  const SizedBox(width: 8),
+                  IconButton.outlined(
+                    onPressed: () => _updateQuantityStep(1),
+                    icon: const Icon(Icons.add),
                   ),
+                ],
+              ),
+
+              const SizedBox(height: 14),
+
+              // PRIX TOTAL (calcul automatique, non modifiable)
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF1F5F9),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: Colors.grey.shade300),
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Text(
+                      'Prix total',
+                      style: TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: 15,
+                      ),
+                    ),
+                    Text(
+                      '$_totalPrice',
+                      style: const TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: 17,
+                        color: Color(0xFF0284C7),
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ],
           ),
-        );
-      },
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Objectifs du Mois'),
-        actions: [
-          IconButton(icon: const Icon(Icons.calendar_month), onPressed: () {}),
-          IconButton(icon: const Icon(Icons.settings), onPressed: () {}),
-        ],
-      ),
-      body: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16),
-        child: Column(
-          children: [
-            const SizedBox(height: 8),
-            // Bouton principal "+ Nouvel Objectif"
-            SizedBox(
-              width: double.infinity,
-              height: 52,
-              child: ElevatedButton.icon(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: AppColors.primaryPink,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(16),
-                  ),
-                ),
-                onPressed: () => _showAddGoalBottomSheet(context),
-                icon: const Icon(Icons.add, color: Colors.white),
-                label: const Text(
-                  'Nouvel Objectif',
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontSize: 16,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-              ),
-            ),
-            const SizedBox(height: 16),
-            // Liste des cartes d'objectifs
-            Expanded(
-              child: ListView.separated(
-                itemCount: goals.length,
-                separatorBuilder: (_, __) => const SizedBox(height: 14),
-                itemBuilder: (context, index) {
-                  final goal = goals[index];
-                  return Container(
-                    padding: const EdgeInsets.all(16),
-                    decoration: BoxDecoration(
-                      color: AppColors.cardBackground,
-                      borderRadius: BorderRadius.circular(18),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    goal.title,
-                                    style: const TextStyle(
-                                      fontSize: 18,
-                                      fontWeight: FontWeight.bold,
-                                      color: AppColors.textPrimary,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 8),
-                                  const Text(
-                                    'Processus',
-                                    style: TextStyle(
-                                      fontSize: 13,
-                                      fontWeight: FontWeight.w600,
-                                      color: AppColors.textPrimary,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 4),
-                                  Text(
-                                    goal.process,
-                                    style: const TextStyle(
-                                      fontSize: 13,
-                                      color: AppColors.textSecondary,
-                                      height: 1.3,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            const SizedBox(width: 12),
-                            // Jauge circulaire de progression
-                            Stack(
-                              alignment: Alignment.center,
-                              children: [
-                                SizedBox(
-                                  width: 58,
-                                  height: 58,
-                                  child: CircularProgressIndicator(
-                                    value: goal.progress,
-                                    strokeWidth: 5,
-                                    backgroundColor: const Color(0xFF2E2E34),
-                                    valueColor: const AlwaysStoppedAnimation<Color>(
-                                      AppColors.primaryPink,
-                                    ),
-                                  ),
-                                ),
-                                Text(
-                                  '${(goal.progress * 100).toInt()}%',
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: 14,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 14),
-                        Row(
-                          children: [
-                            Container(
-                              padding: const EdgeInsets.all(6),
-                              decoration: BoxDecoration(
-                                color: goal.categoryColor.withOpacity(0.2),
-                                borderRadius: BorderRadius.circular(8),
-                              ),
-                              child: Icon(
-                                goal.categoryIcon,
-                                size: 16,
-                                color: goal.categoryColor,
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            Text(
-                              goal.category,
-                              style: const TextStyle(
-                                fontSize: 13,
-                                color: AppColors.textSecondary,
-                              ),
-                            ),
-                            const Spacer(),
-                            _smallActionBtn(Icons.edit),
-                            const SizedBox(width: 8),
-                            _smallActionBtn(Icons.open_in_new),
-                          ],
-                        ),
-                      ],
-                    ),
-                  );
-                },
-              ),
-            ),
-          ],
         ),
       ),
-    );
-  }
-
-  Widget _smallActionBtn(IconData icon) {
-    return Container(
-      padding: const EdgeInsets.all(6),
-      decoration: BoxDecoration(
-        color: AppColors.primaryPinkDark,
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Icon(icon, size: 16, color: AppColors.textPrimary),
-    );
-  }
-}
-
-// ============================================================================
-// ÉCRAN 3 : HABITUDES (Vue hebdomadaire comme sur l'appli de ton ami)
-// ============================================================================
-class HabitsScreen extends StatelessWidget {
-  const HabitsScreen({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    final List<HabitItem> habits = [
-      HabitItem(
-        title: 'Manger 3 repas complets',
-        frequency: 'Quotidiennement',
-        streak: 5,
-        successRate: 84,
-        icon: Icons.restaurant,
-        iconColor: AppColors.warningOrange,
-        weekStatus: [1, 1, 3, 1, 1, 2, 1],
-      ),
-      HabitItem(
-        title: 'Séance Dos & Épaules',
-        frequency: '2x par semaine',
-        streak: 3,
-        successRate: 92,
-        icon: Icons.fitness_center,
-        iconColor: AppColors.primaryPink,
-        weekStatus: [1, 0, 0, 1, 0, 0, 1],
-      ),
-      HabitItem(
-        title: 'Bilan journalier & Code',
-        frequency: 'Quotidiennement',
-        streak: 12,
-        successRate: 76,
-        icon: Icons.code,
-        iconColor: AppColors.blueAccent,
-        weekStatus: [1, 1, 2, 2, 1, 1, 1],
-      ),
-    ];
-
-    final List<String> weekDays = ['Dim', 'Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam'];
-    final List<String> weekDates = ['29', '30', '1', '2', '3', '4', '5'];
-
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Habitudes'),
-        actions: [
-          IconButton(icon: const Icon(Icons.search), onPressed: () {}),
-          IconButton(icon: const Icon(Icons.filter_list), onPressed: () {}),
-        ],
-      ),
-      body: ListView.separated(
-        padding: const EdgeInsets.all(16),
-        itemCount: habits.length,
-        separatorBuilder: (_, __) => const SizedBox(height: 14),
-        itemBuilder: (context, index) {
-          final habit = habits[index];
-          return Container(
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: AppColors.cardBackground,
-              borderRadius: BorderRadius.circular(18),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            habit.title,
-                            style: const TextStyle(
-                              fontSize: 17,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                          const SizedBox(height: 4),
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                            decoration: BoxDecoration(
-                              color: habit.iconColor.withOpacity(0.2),
-                              borderRadius: BorderRadius.circular(6),
-                            ),
-                            child: Text(
-                              habit.frequency,
-                              style: TextStyle(fontSize: 11, color: habit.iconColor),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    Container(
-                      padding: const EdgeInsets.all(8),
-                      decoration: BoxDecoration(
-                        color: habit.iconColor,
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: Icon(habit.icon, color: Colors.white, size: 20),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 16),
-                // Grille des 7 jours de la semaine
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: List.generate(7, (i) {
-                    Color borderColor = const Color(0xFF35353C);
-                    if (habit.weekStatus[i] == 1) borderColor = AppColors.successGreen;
-                    if (habit.weekStatus[i] == 2) borderColor = AppColors.warningOrange;
-                    if (habit.weekStatus[i] == 3) borderColor = AppColors.errorRed;
-
-                    return Column(
-                      children: [
-                        Text(
-                          weekDays[i],
-                          style: const TextStyle(fontSize: 11, color: AppColors.textSecondary),
-                        ),
-                        const SizedBox(height: 6),
-                        Container(
-                          width: 34,
-                          height: 34,
-                          alignment: Alignment.center,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            border: Border.all(color: borderColor, width: 2),
-                          ),
-                          child: Text(
-                            weekDates[i],
-                            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
-                          ),
-                        ),
-                      ],
-                    );
-                  }),
-                ),
-                const Divider(color: Color(0xFF2C2C32), height: 24),
-                Row(
-                  children: [
-                    const Icon(Icons.link, size: 16, color: AppColors.blueAccent),
-                    const SizedBox(width: 4),
-                    Text('${habit.streak}j', style: const TextStyle(fontSize: 13)),
-                    const SizedBox(width: 14),
-                    const Icon(Icons.check_circle_outline, size: 16, color: AppColors.blueAccent),
-                    const SizedBox(width: 4),
-                    Text('${habit.successRate}%', style: const TextStyle(fontSize: 13)),
-                    const Spacer(),
-                    const Icon(Icons.bar_chart, size: 18, color: AppColors.textSecondary),
-                  ],
-                ),
-              ],
-            ),
-          );
-        },
-      ),
-    );
-  }
-}
-
-// ============================================================================
-// ÉCRAN 4 : PROFIL & CATÉGORIES
-// ============================================================================
-class ProfileScreen extends StatelessWidget {
-  const ProfileScreen({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    final List _categories = [
-      {'name': 'Sport', 'count': '4 saisies', 'icon': Icons.fitness_center, 'color': AppColors.primaryPink},
-      {'name': 'Nutrition', 'count': '12 saisies', 'icon': Icons.restaurant, 'color': AppColors.warningOrange},
-      {'name': 'Travail', 'count': '8 saisies', 'icon': Icons.work, 'color': AppColors.blueAccent},
-      {'name': 'Dev Perso', 'count': '3 saisies', 'icon': Icons.wb_sunny, 'color': AppColors.purpleAccent},
-    ];
-
-    return Scaffold(
-      appBar: AppBar(title: const Text('Profil & Catégories')),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // Carte de statistiques globales
-            Container(
-              padding: const EdgeInsets.all(18),
-              decoration: BoxDecoration(
-                color: AppColors.cardBackground,
-                borderRadius: BorderRadius.circular(18),
-              ),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceAround,
-                children: [
-                  _statColumn('3', 'Objectifs\nActifs'),
-                  _statColumn('78%', 'Discipline\nGlobale'),
-                  _statColumn('12 j', 'Série\nRecord'),
-                ],
-              ),
-            ),
-            const SizedBox(height: 24),
-            const Text(
-              'Mes Catégories',
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: 12),
-            GridView.builder(
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount: 2,
-                crossAxisSpacing: 12,
-                mainAxisSpacing: 12,
-                childAspectRatio: 1.5,
-              ),
-              itemCount: _categories.length,
-              itemBuilder: (context, index) {
-                final cat = _categories[index];
-                return Container(
-                  padding: const EdgeInsets.all(14),
-                  decoration: BoxDecoration(
-                    color: AppColors.cardBackground,
-                    borderRadius: BorderRadius.circular(16),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.all(8),
-                        decoration: BoxDecoration(
-                          color: cat['color'],
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: Icon(cat['icon'], color: Colors.white, size: 20),
-                      ),
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            cat['name'],
-                            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
-                          ),
-                          Text(
-                            cat['count'],
-                            style: const TextStyle(color: AppColors.textSecondary, fontSize: 12),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                );
-              },
-            ),
-          ],
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Annuler'),
         ),
-      ),
-    );
-  }
-
-  Widget _statColumn(String value, String label) {
-    return Column(
-      children: [
-        Text(
-          value,
-          style: const TextStyle(
-            fontSize: 22,
-            fontWeight: FontWeight.bold,
-            color: AppColors.primaryPink,
-          ),
-        ),
-        const SizedBox(height: 4),
-        Text(
-          label,
-          textAlign: TextAlign.center,
-          style: const TextStyle(fontSize: 12, color: AppColors.textSecondary),
+        FilledButton(
+          onPressed: _canValidate ? _validate : null,
+          child: const Text('Valider'),
         ),
       ],
     );
