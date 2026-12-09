@@ -33,8 +33,29 @@ class TombdoPwaApp extends StatelessWidget {
       title: 'Tombdo',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF0284C7)),
+        colorScheme: ColorScheme.fromSeed(
+          seedColor: const Color(0xFF0879B9),
+          primary: const Color(0xFF0879B9),
+          secondary: const Color(0xFF20A464),
+          surface: Colors.white,
+        ),
+        scaffoldBackgroundColor: const Color(0xFFF3F8FC),
         useMaterial3: true,
+        appBarTheme: const AppBarTheme(
+          backgroundColor: Color(0xFF0879B9),
+          foregroundColor: Colors.white,
+          elevation: 0,
+          centerTitle: false,
+        ),
+        inputDecorationTheme: InputDecorationTheme(
+          filled: true,
+          fillColor: const Color(0xFFF8FBFE),
+          border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(12),
+            borderSide: const BorderSide(color: Color(0xFFD7E6F0)),
+          ),
+        ),
       ),
       home: const LoginScreen(),
     );
@@ -167,7 +188,7 @@ class _LoginScreenState extends State<LoginScreen> {
                         textInputAction: TextInputAction.next,
                         decoration: const InputDecoration(
                           labelText: 'Numéro de téléphone',
-                          hintText: 'Ex: 0812345678 ou +243812345678',
+                          hintText: 'Ex: 0812345678',
                           border: OutlineInputBorder(),
                           prefixIcon: Icon(Icons.phone_outlined),
                         ),
@@ -288,7 +309,7 @@ enum WaterModelType {
 
 const Map<WaterModelType, Map<String, int>> kCatalogPrices = {
   WaterModelType.bidon5L: {
-    'Tout': 2500, // Prix unitaire exemple à ajuster selon votre tarif
+    'Tout': 1500, // Prix unitaire exemple à ajuster selon votre tarife
   },
   WaterModelType.paquet12: {
     'Swissta': 7000,
@@ -328,6 +349,51 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   WaterModelType? _selectedModel;
+  late String _username;
+  late String _phone;
+  late String _avenue;
+  late String _streetNumber;
+  late int _floor;
+
+  @override
+  void initState() {
+    super.initState();
+    _username = widget.username;
+    _phone = widget.phone;
+    _avenue = widget.avenue;
+    _streetNumber = widget.streetNumber;
+    _floor = widget.floor;
+  }
+
+  Future<void> _openProfile() async {
+    final result = await showDialog<Map<String, dynamic>>(
+      context: context,
+      builder: (_) => ProfileDialog(
+        username: _username,
+        phone: _phone,
+        avenue: _avenue,
+        streetNumber: _streetNumber,
+        floor: _floor,
+      ),
+    );
+    if (result == null || !mounted) return;
+    setState(() {
+      _username = result['username'] as String;
+      _phone = result['phone'] as String;
+      _avenue = result['avenue'] as String;
+      _streetNumber = result['streetNumber'] as String;
+      _floor = result['floor'] as int;
+    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Profil mis à jour sur cet appareil.')),
+    );
+  }
+
+  void _openHistory() {
+    Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => const OrderHistoryScreen()),
+    );
+  }
 
   void _openOrderDialog() {
     if (_selectedModel == null) return;
@@ -378,11 +444,27 @@ class _HomeScreenState extends State<HomeScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Tombdo'),
+        titleSpacing: 4,
+        title: Row(
+          children: [
+            IconButton(
+              tooltip: 'Historique des commandes',
+              onPressed: _openHistory,
+              icon: const Icon(Icons.history_rounded),
+            ),
+            IconButton(
+              tooltip: 'Mon profil',
+              onPressed: _openProfile,
+              icon: const Icon(Icons.account_circle_outlined),
+            ),
+            const SizedBox(width: 8),
+            const Text('Tombdo', style: TextStyle(fontWeight: FontWeight.w800)),
+          ],
+        ),
         actions: [
           IconButton(
             tooltip: 'Déconnexion',
-            icon: const Icon(Icons.logout),
+            icon: const Icon(Icons.logout_rounded),
             onPressed: () {
               Navigator.of(context).pushReplacement(
                 MaterialPageRoute(builder: (_) => const LoginScreen()),
@@ -423,13 +505,13 @@ class _HomeScreenState extends State<HomeScreen> {
                           duration: const Duration(milliseconds: 160),
                           decoration: BoxDecoration(
                             color: isSelected
-                                ? const Color(0xFFE0F2FE)
-                                : Colors.white,
+                                ? const Color(0xFFD9F0FF)
+                                : const Color(0xFFEAF5FC),
                             borderRadius: BorderRadius.circular(14),
                             border: Border.all(
                               color: isSelected
-                                  ? const Color(0xFF0284C7)
-                                  : Colors.grey.shade300,
+                                  ? const Color(0xFF0879B9)
+                                  : const Color(0xFFC8E0EF),
                               width: isSelected ? 2.5 : 1,
                             ),
                             boxShadow: [
@@ -447,9 +529,7 @@ class _HomeScreenState extends State<HomeScreen> {
                               Icon(
                                 item.icon,
                                 size: 42,
-                                color: isSelected
-                                    ? const Color(0xFF0284C7)
-                                    : Colors.black87,
+                                color: const Color(0xFF0879B9),
                               ),
                               const SizedBox(height: 10),
                               Text(
@@ -460,6 +540,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                   fontWeight: isSelected
                                       ? FontWeight.bold
                                       : FontWeight.w600,
+                                  color: const Color(0xFF17445F),
                                 ),
                               ),
                             ],
@@ -480,12 +561,20 @@ class _HomeScreenState extends State<HomeScreen> {
                         borderRadius: BorderRadius.circular(12),
                       ),
                     ),
-                    child: const Text(
-                      'Commander',
-                      style: TextStyle(
-                        fontSize: 17,
-                        fontWeight: FontWeight.bold,
-                      ),
+                    child: const Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(Icons.shopping_cart_rounded,
+                            color: Color(0xFF39D98A), size: 22),
+                        SizedBox(width: 10),
+                        Text(
+                          'Commander',
+                          style: TextStyle(
+                            fontSize: 17,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ),
@@ -494,6 +583,144 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
         ),
       ),
+    );
+  }
+}
+
+// ============================================================================
+// HISTORIQUE DES COMMANDES
+// Écran prêt à être relié à public.commandes via Supabase.
+// ============================================================================
+class OrderHistoryScreen extends StatelessWidget {
+  const OrderHistoryScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Historique des commandes')),
+      body: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(28),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: const [
+              Icon(Icons.receipt_long_rounded, size: 64, color: Color(0xFF0879B9)),
+              SizedBox(height: 16),
+              Text('Aucune commande affichée',
+                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+              SizedBox(height: 8),
+              Text(
+                'Votre historique apparaîtra ici dès que les commandes seront enregistrées et récupérées depuis Supabase.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: Colors.black54, height: 1.4),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// ============================================================================
+// PROFIL CLIENT : consultation et modification des coordonnées
+// ============================================================================
+class ProfileDialog extends StatefulWidget {
+  final String username;
+  final String phone;
+  final String avenue;
+  final String streetNumber;
+  final int floor;
+
+  const ProfileDialog({
+    super.key,
+    required this.username,
+    required this.phone,
+    required this.avenue,
+    required this.streetNumber,
+    required this.floor,
+  });
+
+  @override
+  State<ProfileDialog> createState() => _ProfileDialogState();
+}
+
+class _ProfileDialogState extends State<ProfileDialog> {
+  late final TextEditingController _username;
+  late final TextEditingController _phone;
+  late final TextEditingController _avenue;
+  late final TextEditingController _number;
+  late final TextEditingController _floor;
+
+  @override
+  void initState() {
+    super.initState();
+    _username = TextEditingController(text: widget.username);
+    _phone = TextEditingController(text: widget.phone);
+    _avenue = TextEditingController(text: widget.avenue);
+    _number = TextEditingController(text: widget.streetNumber);
+    _floor = TextEditingController(text: widget.floor.toString());
+  }
+
+  @override
+  void dispose() {
+    _username.dispose();
+    _phone.dispose();
+    _avenue.dispose();
+    _number.dispose();
+    _floor.dispose();
+    super.dispose();
+  }
+
+  void _save() {
+    final floorValue = int.tryParse(_floor.text.trim());
+    if (_username.text.trim().isEmpty || _phone.text.trim().isEmpty ||
+        _avenue.text.trim().isEmpty || _number.text.trim().isEmpty ||
+        floorValue == null || floorValue < 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Veuillez vérifier toutes les informations.')),
+      );
+      return;
+    }
+    Navigator.of(context).pop(<String, dynamic>{
+      'username': _username.text.trim(),
+      'phone': _phone.text.trim(),
+      'avenue': _avenue.text.trim(),
+      'streetNumber': _number.text.trim(),
+      'floor': floorValue,
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Row(children: [
+        Icon(Icons.person_outline, color: Color(0xFF0879B9)),
+        SizedBox(width: 10),
+        Text('Mon profil'),
+      ]),
+      content: SingleChildScrollView(
+        child: SizedBox(
+          width: 380,
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            TextField(controller: _username, decoration: const InputDecoration(labelText: 'Nom utilisateur')),
+            const SizedBox(height: 10),
+            TextField(controller: _phone, keyboardType: TextInputType.phone, decoration: const InputDecoration(labelText: 'Téléphone')),
+            const SizedBox(height: 10),
+            TextField(controller: _avenue, decoration: const InputDecoration(labelText: 'Avenue')),
+            const SizedBox(height: 10),
+            Row(children: [
+              Expanded(child: TextField(controller: _number, decoration: const InputDecoration(labelText: 'N°'))),
+              const SizedBox(width: 10),
+              Expanded(child: TextField(controller: _floor, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Étage'))),
+            ]),
+          ]),
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Annuler')),
+        FilledButton(onPressed: _save, child: const Text('Enregistrer')),
+      ],
     );
   }
 }
