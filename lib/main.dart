@@ -1,26 +1,27 @@
 import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
-void main() {
+const String supabaseUrl = 'https://ptwbrjrautbwdbpbfupd.supabase.co';
+const String supabaseAnonKey =
+    'sb_publishable_--TjQOhr4xHdSlXcKrq6SA_28ruZ9OP';
+
+final SupabaseClient supabase = Supabase.instance.client;
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await Supabase.initialize(url: supabaseUrl, anonKey: supabaseAnonKey);
   runApp(const TombdoPwaApp());
 }
 
-// ============================================================================
-// UTILITAIRE SUPABASE : TRANSFORMATION NUMÉRO -> FAUX E-MAIL
-// ============================================================================
-/// Nettoie un numéro de téléphone et génère un e-mail synthétique déterministe
-/// pour l'authentification Supabase (ex: +243 812 345 678 -> 243812345678@tombdo.app).
+/// Convertit un numéro congolais en identifiant e-mail technique pour Supabase Auth.
+/// Un même numéro écrit 081..., +24381... ou 24381... produit le même identifiant.
 String phoneToFakeEmail(String rawPhone, {String defaultCountryCode = '243'}) {
-  String digits = rawPhone.replaceAll(RegExp(r'[^0-9]'), '');
-  if (digits.isEmpty) {
-    return 'client@tombdo.app';
-  }
-
-  // Si l'utilisateur saisit un numéro local commençant par 0 (ex: 0812345678),
-  // on remplace le 0 initial par l'indicatif pays (ex: 243).
+  var digits = rawPhone.replaceAll(RegExp(r'[^0-9]'), '');
+  if (digits.startsWith('00')) digits = digits.substring(2);
   if (digits.startsWith('0')) {
     digits = '$defaultCountryCode${digits.substring(1)}';
   }
-
+  if (digits.isEmpty) throw const FormatException('Numéro de téléphone invalide.');
   return '$digits@tombdo.app';
 }
 
@@ -45,7 +46,6 @@ class TombdoPwaApp extends StatelessWidget {
           backgroundColor: Color(0xFF0879B9),
           foregroundColor: Colors.white,
           elevation: 0,
-          centerTitle: false,
         ),
         inputDecorationTheme: InputDecorationTheme(
           filled: true,
@@ -57,65 +57,170 @@ class TombdoPwaApp extends StatelessWidget {
           ),
         ),
       ),
-      home: const LoginScreen(),
+      home: const AuthGate(),
     );
   }
 }
 
-// ============================================================================
-// 1. ÉCRAN DE CONNEXION / INSCRIPTION (LOGIN - TOMBDO)
-// ============================================================================
+/// Réagit à la session Supabase : la session est conservée par supabase_flutter.
+class AuthGate extends StatelessWidget {
+  const AuthGate({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return StreamBuilder<AuthState>(
+      stream: supabase.auth.onAuthStateChange,
+      builder: (context, snapshot) {
+        final user = supabase.auth.currentUser;
+        if (user == null) return const LoginScreen();
+        return FutureBuilder<Map<String, dynamic>>(
+          key: ValueKey(user.id),
+          future: supabase.from('clients').select().eq('id', user.id).single(),
+          builder: (context, profileSnapshot) {
+            if (profileSnapshot.connectionState != ConnectionState.done) {
+              return const Scaffold(
+                body: Center(child: CircularProgressIndicator()),
+              );
+            }
+            if (profileSnapshot.hasError || !profileSnapshot.hasData) {
+              return ProfileRecoveryScreen(
+                message: profileSnapshot.error?.toString() ??
+                    'Le profil client est introuvable.',
+              );
+            }
+            return HomeScreen(profile: profileSnapshot.data!);
+          },
+        );
+      },
+    );
+  }
+}
+
+class ProfileRecoveryScreen extends StatelessWidget {
+  final String message;
+  const ProfileRecoveryScreen({super.key, required this.message});
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Tombdo')),
+      body: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.warning_amber_rounded,
+                  size: 54, color: Colors.orange),
+              const SizedBox(height: 12),
+              const Text('Profil indisponible',
+                  style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+              const SizedBox(height: 8),
+              Text(message, textAlign: TextAlign.center),
+              const SizedBox(height: 18),
+              FilledButton(
+                onPressed: () async => supabase.auth.signOut(),
+                child: const Text('Se déconnecter'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
-
   @override
   State<LoginScreen> createState() => _LoginScreenState();
 }
 
 class _LoginScreenState extends State<LoginScreen> {
-  final _usernameController = TextEditingController();
-  final _phoneController = TextEditingController();
-  final _avenueController = TextEditingController();
-  final _numberController = TextEditingController();
-  final _floorController = TextEditingController(text: '0');
   final _formKey = GlobalKey<FormState>();
+  final _username = TextEditingController();
+  final _phone = TextEditingController();
+  final _avenue = TextEditingController();
+  final _streetNumber = TextEditingController();
+  final _floor = TextEditingController(text: '0');
+  final _password = TextEditingController();
 
-  void _submitLogin() {
-    if (!_formKey.currentState!.validate()) return;
+  bool _isRegister = true;
+  bool _loading = false;
+  bool _obscurePassword = true;
 
-    final String username = _usernameController.text.trim();
-    final String phone = _phoneController.text.trim();
-    final String avenue = _avenueController.text.trim();
-    final String streetNumber = _numberController.text.trim();
-    final int floor = int.tryParse(_floorController.text.trim()) ?? 0;
-    final String fakeEmail = phoneToFakeEmail(phone);
+  @override
+  void dispose() {
+    _username.dispose();
+    _phone.dispose();
+    _avenue.dispose();
+    _streetNumber.dispose();
+    _floor.dispose();
+    _password.dispose();
+    super.dispose();
+  }
 
-    // TODO: Connecter ici à Supabase Auth + insertion/mise à jour du profil client :
-    // - email synthétique : fakeEmail
-    // - metadata / profil : username, phone, avenue, streetNumber, floor
-
-    Navigator.of(context).pushReplacement(
-      MaterialPageRoute(
-        builder: (_) => HomeScreen(
-          username: username,
-          phone: phone,
-          fakeEmail: fakeEmail,
-          avenue: avenue,
-          streetNumber: streetNumber,
-          floor: floor,
-        ),
+  void _showMessage(String message, {bool error = true}) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(message),
+        backgroundColor: error ? Colors.red.shade700 : Colors.green.shade700,
       ),
     );
   }
 
-  @override
-  void dispose() {
-    _usernameController.dispose();
-    _phoneController.dispose();
-    _avenueController.dispose();
-    _numberController.dispose();
-    _floorController.dispose();
-    super.dispose();
+  Future<void> _submit() async {
+    if (!_formKey.currentState!.validate()) return;
+    setState(() => _loading = true);
+
+    try {
+      final phone = _phone.text.trim();
+      final syntheticEmail = phoneToFakeEmail(phone);
+      final password = _password.text;
+
+      if (_isRegister) {
+        // Le trigger SQL on_auth_user_created_client crée la ligne clients.
+        // Les métadonnées doivent donc contenir tous les champs NOT NULL.
+        final response = await supabase.auth.signUp(
+          email: syntheticEmail,
+          password: password,
+          data: {
+            'username': _username.text.trim(),
+            'phone': phone,
+            'avenue': _avenue.text.trim(),
+            'street_number': _streetNumber.text.trim(),
+            'floor': int.parse(_floor.text.trim()),
+          },
+        );
+
+        if (response.session == null) {
+          _showMessage(
+            'Compte créé. La confirmation e-mail semble activée dans Supabase. '
+            'Désactive-la dans Authentication > Providers > Email, puis connecte-toi.',
+          );
+          setState(() => _isRegister = false);
+          return;
+        }
+        _showMessage('Compte créé avec succès.', error: false);
+      } else {
+        await supabase.auth.signInWithPassword(
+          email: syntheticEmail,
+          password: password,
+        );
+      }
+      // AuthGate prend le relais grâce au flux de session Supabase.
+    } on AuthException catch (e) {
+      _showMessage(e.message);
+    } on PostgrestException catch (e) {
+      _showMessage('Erreur de base de données : ${e.message}');
+    } on FormatException catch (e) {
+      _showMessage(e.message);
+    } catch (e) {
+      _showMessage('Une erreur est survenue : $e');
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
   }
 
   @override
@@ -130,157 +235,162 @@ class _LoginScreenState extends State<LoginScreen> {
             child: Card(
               elevation: 2,
               shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(16),
-              ),
+                  borderRadius: BorderRadius.circular(16)),
               child: Padding(
                 padding: const EdgeInsets.all(24),
                 child: Form(
                   key: _formKey,
                   child: Column(
-                    mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      const Icon(
-                        Icons.water_drop_rounded,
-                        size: 56,
-                        color: Color(0xFF0284C7),
-                      ),
+                      const Icon(Icons.water_drop_rounded,
+                          size: 56, color: Color(0xFF0284C7)),
                       const SizedBox(height: 10),
-                      const Text(
-                        'Tombdo',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          fontSize: 28,
-                          fontWeight: FontWeight.bold,
-                          color: Color(0xFF0284C7),
-                        ),
-                      ),
+                      const Text('Tombdo',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                              fontSize: 28,
+                              fontWeight: FontWeight.bold,
+                              color: Color(0xFF0284C7))),
                       const SizedBox(height: 4),
-                      const Text(
-                        'Renseignez vos coordonnées pour commander',
+                      Text(
+                        _isRegister
+                            ? 'Créez votre compte pour commander'
+                            : 'Connectez-vous à votre compte',
                         textAlign: TextAlign.center,
-                        style: TextStyle(color: Colors.black54),
+                        style: const TextStyle(color: Colors.black54),
                       ),
                       const SizedBox(height: 22),
-
-                      // Nom utilisateur
-                      TextFormField(
-                        controller: _usernameController,
-                        textInputAction: TextInputAction.next,
-                        decoration: const InputDecoration(
-                          labelText: 'Nom utilisateur',
-                          border: OutlineInputBorder(),
-                          prefixIcon: Icon(Icons.person_outline),
+                      if (_isRegister) ...[
+                        TextFormField(
+                          controller: _username,
+                          textInputAction: TextInputAction.next,
+                          decoration: const InputDecoration(
+                            labelText: 'Nom utilisateur',
+                            prefixIcon: Icon(Icons.person_outline),
+                          ),
+                          validator: (v) => _isRegister &&
+                                  (v == null || v.trim().isEmpty)
+                              ? 'Nom obligatoire'
+                              : null,
                         ),
-                        validator: (value) {
-                          if (value == null || value.trim().isEmpty) {
-                            return 'Veuillez entrer votre nom utilisateur';
-                          }
-                          return null;
-                        },
-                      ),
-                      const SizedBox(height: 14),
-
-                      // Numéro de téléphone
+                        const SizedBox(height: 14),
+                      ],
                       TextFormField(
-                        controller: _phoneController,
+                        controller: _phone,
                         keyboardType: TextInputType.phone,
                         textInputAction: TextInputAction.next,
                         decoration: const InputDecoration(
                           labelText: 'Numéro de téléphone',
-                          hintText: 'Ex: 0812345678',
-                          border: OutlineInputBorder(),
+                          hintText: '0812345678 ou +243812345678',
                           prefixIcon: Icon(Icons.phone_outlined),
                         ),
-                        validator: (value) {
+                        validator: (v) {
                           final digits =
-                              (value ?? '').replaceAll(RegExp(r'[^0-9]'), '');
-                          if (digits.length < 8) {
-                            return 'Veuillez entrer un numéro de téléphone valide';
-                          }
-                          return null;
+                              (v ?? '').replaceAll(RegExp(r'[^0-9]'), '');
+                          return digits.length < 8
+                              ? 'Numéro de téléphone invalide'
+                              : null;
                         },
                       ),
-                      const SizedBox(height: 14),
-
-                      // Avenue
-                      TextFormField(
-                        controller: _avenueController,
-                        textInputAction: TextInputAction.next,
-                        decoration: const InputDecoration(
-                          labelText: 'Avenue',
-                          border: OutlineInputBorder(),
-                          prefixIcon: Icon(Icons.signpost_outlined),
+                      if (_isRegister) ...[
+                        const SizedBox(height: 14),
+                        TextFormField(
+                          controller: _avenue,
+                          textInputAction: TextInputAction.next,
+                          decoration: const InputDecoration(
+                            labelText: 'Avenue',
+                            prefixIcon: Icon(Icons.signpost_outlined),
+                          ),
+                          validator: (v) => _isRegister &&
+                                  (v == null || v.trim().isEmpty)
+                              ? 'Avenue obligatoire'
+                              : null,
                         ),
-                        validator: (value) {
-                          if (value == null || value.trim().isEmpty) {
-                            return 'Veuillez entrer l\'avenue';
-                          }
-                          return null;
-                        },
-                      ),
+                        const SizedBox(height: 14),
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(
+                              flex: 2,
+                              child: TextFormField(
+                                controller: _streetNumber,
+                                textInputAction: TextInputAction.next,
+                                decoration: const InputDecoration(
+                                  labelText: 'N°',
+                                  prefixIcon: Icon(Icons.tag),
+                                ),
+                                validator: (v) => _isRegister &&
+                                        (v == null || v.trim().isEmpty)
+                                    ? 'N° requis'
+                                    : null,
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              flex: 3,
+                              child: TextFormField(
+                                controller: _floor,
+                                keyboardType: TextInputType.number,
+                                decoration: const InputDecoration(
+                                  labelText: 'Étage',
+                                  helperText: '0 si rez-de-chaussée',
+                                  prefixIcon: Icon(Icons.layers_outlined),
+                                ),
+                                validator: (v) {
+                                  final n = int.tryParse((v ?? '').trim());
+                                  return n == null || n < 0
+                                      ? 'Étage invalide'
+                                      : null;
+                                },
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
                       const SizedBox(height: 14),
-
-                      // N° et Étage côte à côte
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Expanded(
-                            flex: 2,
-                            child: TextFormField(
-                              controller: _numberController,
-                              textInputAction: TextInputAction.next,
-                              decoration: const InputDecoration(
-                                labelText: 'N°',
-                                border: OutlineInputBorder(),
-                                prefixIcon: Icon(Icons.tag),
-                              ),
-                              validator: (value) {
-                                if (value == null || value.trim().isEmpty) {
-                                  return 'N° requis';
-                                }
-                                return null;
-                              },
-                            ),
+                      TextFormField(
+                        controller: _password,
+                        obscureText: _obscurePassword,
+                        textInputAction: TextInputAction.done,
+                        decoration: InputDecoration(
+                          labelText: 'Mot de passe',
+                          prefixIcon: const Icon(Icons.lock_outline),
+                          suffixIcon: IconButton(
+                            icon: Icon(_obscurePassword
+                                ? Icons.visibility
+                                : Icons.visibility_off),
+                            onPressed: () => setState(
+                                () => _obscurePassword = !_obscurePassword),
                           ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            flex: 3,
-                            child: TextFormField(
-                              controller: _floorController,
-                              keyboardType: TextInputType.number,
-                              textInputAction: TextInputAction.done,
-                              decoration: const InputDecoration(
-                                labelText: 'Étage de l\'appartement',
-                                helperText: '0 si vous êtes au rez-de-chaussée',
-                                border: OutlineInputBorder(),
-                                prefixIcon: Icon(Icons.layers_outlined),
-                              ),
-                              validator: (value) {
-                                final parsed = int.tryParse((value ?? '').trim());
-                                if (parsed == null || parsed < 0) {
-                                  return 'Entrez 0 ou un étage valide';
-                                }
-                                return null;
-                              },
-                            ),
-                          ),
-                        ],
+                        ),
+                        validator: (v) => (v ?? '').length < 6
+                            ? '6 caractères minimum'
+                            : null,
+                        onFieldSubmitted: (_) => _loading ? null : _submit(),
                       ),
-
                       const SizedBox(height: 22),
                       FilledButton(
-                        onPressed: _submitLogin,
+                        onPressed: _loading ? null : _submit,
                         style: FilledButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(vertical: 14),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                        ),
-                        child: const Text(
-                          'Continuer',
-                          style: TextStyle(fontSize: 16),
-                        ),
+                            padding: const EdgeInsets.symmetric(vertical: 14)),
+                        child: _loading
+                            ? const SizedBox(
+                                height: 20,
+                                width: 20,
+                                child: CircularProgressIndicator(
+                                    strokeWidth: 2, color: Colors.white))
+                            : Text(_isRegister
+                                ? 'Créer mon compte'
+                                : 'Se connecter'),
+                      ),
+                      TextButton(
+                        onPressed: _loading
+                            ? null
+                            : () => setState(() => _isRegister = !_isRegister),
+                        child: Text(_isRegister
+                            ? 'J’ai déjà un compte : me connecter'
+                            : 'Créer un nouveau compte'),
                       ),
                     ],
                   ),
@@ -294,9 +404,6 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 }
 
-// ============================================================================
-// DONNÉES DE CATALOGUE
-// ============================================================================
 enum WaterModelType {
   bidon5L('Bidon 5L'),
   paquet12('Paquet 12 bouteilles'),
@@ -307,41 +414,9 @@ enum WaterModelType {
   const WaterModelType(this.label);
 }
 
-const Map<WaterModelType, Map<String, int>> kCatalogPrices = {
-  WaterModelType.bidon5L: {
-    'Tout': 1500, // Prix unitaire exemple à ajuster selon votre tarife
-  },
-  WaterModelType.paquet12: {
-    'Swissta': 7000,
-    'Eden': 5500,
-    'We': 5500,
-  },
-  WaterModelType.bidonFontaine: {
-    'Swissta': 8000, // Prix unitaire exemple à ajuster selon votre tarif
-    'Eden': 7500,
-  },
-};
-
-// ============================================================================
-// 2. ÉCRAN PRINCIPAL
-// ============================================================================
 class HomeScreen extends StatefulWidget {
-  final String username;
-  final String phone;
-  final String fakeEmail;
-  final String avenue;
-  final String streetNumber;
-  final int floor;
-
-  const HomeScreen({
-    super.key,
-    required this.username,
-    required this.phone,
-    required this.fakeEmail,
-    required this.avenue,
-    required this.streetNumber,
-    required this.floor,
-  });
+  final Map<String, dynamic> profile;
+  const HomeScreen({super.key, required this.profile});
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
@@ -349,66 +424,58 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   WaterModelType? _selectedModel;
-  late String _username;
-  late String _phone;
-  late String _avenue;
-  late String _streetNumber;
-  late int _floor;
+  late Map<String, dynamic> _profile;
 
   @override
   void initState() {
     super.initState();
-    _username = widget.username;
-    _phone = widget.phone;
-    _avenue = widget.avenue;
-    _streetNumber = widget.streetNumber;
-    _floor = widget.floor;
+    _profile = Map<String, dynamic>.from(widget.profile);
   }
 
   Future<void> _openProfile() async {
-    final result = await showDialog<Map<String, dynamic>>(
+    final updated = await showDialog<Map<String, dynamic>>(
       context: context,
-      builder: (_) => ProfileDialog(
-        username: _username,
-        phone: _phone,
-        avenue: _avenue,
-        streetNumber: _streetNumber,
-        floor: _floor,
-      ),
+      builder: (_) => ProfileDialog(profile: _profile),
     );
-    if (result == null || !mounted) return;
-    setState(() {
-      _username = result['username'] as String;
-      _phone = result['phone'] as String;
-      _avenue = result['avenue'] as String;
-      _streetNumber = result['streetNumber'] as String;
-      _floor = result['floor'] as int;
-    });
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Profil mis à jour sur cet appareil.')),
-    );
+    if (updated == null || !mounted) return;
+    try {
+      // Le numéro sert d'identifiant de connexion : il n'est pas modifiable ici.
+      await supabase.from('clients').update({
+        'username': updated['username'],
+        'avenue': updated['avenue'],
+        'street_number': updated['street_number'],
+        'floor': updated['floor'],
+      }).eq('id', supabase.auth.currentUser!.id);
+      setState(() => _profile = {..._profile, ...updated});
+      _showSnack('Profil mis à jour sur le serveur.', error: false);
+    } on PostgrestException catch (e) {
+      _showSnack('Impossible de mettre à jour le profil : ${e.message}');
+    }
   }
 
-  void _openHistory() {
-    Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => const OrderHistoryScreen()),
-    );
+  void _showSnack(String message, {bool error = true}) {
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(message),
+      backgroundColor: error ? Colors.red.shade700 : Colors.green.shade700,
+    ));
   }
 
-  void _openOrderDialog() {
+  Future<void> _logout() async {
+    try {
+      await supabase.auth.signOut();
+    } catch (e) {
+      _showSnack('Erreur lors de la déconnexion : $e');
+    }
+  }
+
+  Future<void> _openOrder() async {
     if (_selectedModel == null) return;
-
-    showDialog(
+    await showDialog(
       context: context,
       barrierDismissible: false,
       builder: (_) => OrderPopupDialog(
         initialModel: _selectedModel!,
-        username: widget.username,
-        phone: widget.phone,
-        fakeEmail: widget.fakeEmail,
-        avenue: widget.avenue,
-        streetNumber: widget.streetNumber,
-        floor: widget.floor,
+        profile: _profile,
       ),
     );
   }
@@ -416,30 +483,14 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   Widget build(BuildContext context) {
     final cards = [
-      (
-        type: WaterModelType.bidon5L,
-        title: 'Bidon 5L',
-        icon: Icons.local_drink_outlined,
-        isAdd: false,
-      ),
-      (
-        type: WaterModelType.paquet12,
-        title: 'Paquet 12 bouteilles',
-        icon: Icons.inventory_2_outlined,
-        isAdd: false,
-      ),
-      (
-        type: WaterModelType.bidonFontaine,
-        title: 'Bidon fontaine',
-        icon: Icons.water_damage_outlined,
-        isAdd: false,
-      ),
-      (
-        type: WaterModelType.autre,
-        title: 'Autre',
-        icon: Icons.add_circle_outline,
-        isAdd: true,
-      ),
+      (type: WaterModelType.bidon5L, title: 'Bidon 5L',
+        icon: Icons.local_drink_outlined),
+      (type: WaterModelType.paquet12, title: 'Paquet 12 bouteilles',
+        icon: Icons.inventory_2_outlined),
+      (type: WaterModelType.bidonFontaine, title: 'Bidon fontaine',
+        icon: Icons.water_damage_outlined),
+      (type: WaterModelType.autre, title: 'Autre',
+        icon: Icons.add_circle_outline),
     ];
 
     return Scaffold(
@@ -449,7 +500,8 @@ class _HomeScreenState extends State<HomeScreen> {
           children: [
             IconButton(
               tooltip: 'Historique des commandes',
-              onPressed: _openHistory,
+              onPressed: () => Navigator.push(context,
+                  MaterialPageRoute(builder: (_) => const OrderHistoryScreen())),
               icon: const Icon(Icons.history_rounded),
             ),
             IconButton(
@@ -458,18 +510,15 @@ class _HomeScreenState extends State<HomeScreen> {
               icon: const Icon(Icons.account_circle_outlined),
             ),
             const SizedBox(width: 8),
-            const Text('Tombdo', style: TextStyle(fontWeight: FontWeight.w800)),
+            const Text('Tombdo',
+                style: TextStyle(fontWeight: FontWeight.w800)),
           ],
         ),
         actions: [
           IconButton(
             tooltip: 'Déconnexion',
             icon: const Icon(Icons.logout_rounded),
-            onPressed: () {
-              Navigator.of(context).pushReplacement(
-                MaterialPageRoute(builder: (_) => const LoginScreen()),
-              );
-            },
+            onPressed: _logout,
           ),
         ],
       ),
@@ -492,31 +541,27 @@ class _HomeScreenState extends State<HomeScreen> {
                     ),
                     itemBuilder: (context, index) {
                       final item = cards[index];
-                      final isSelected = _selectedModel == item.type;
-
+                      final selected = _selectedModel == item.type;
                       return InkWell(
                         borderRadius: BorderRadius.circular(14),
-                        onTap: () {
-                          setState(() {
-                            _selectedModel = item.type;
-                          });
-                        },
+                        onTap: () =>
+                            setState(() => _selectedModel = item.type),
                         child: AnimatedContainer(
                           duration: const Duration(milliseconds: 160),
                           decoration: BoxDecoration(
-                            color: isSelected
+                            color: selected
                                 ? const Color(0xFFD9F0FF)
                                 : const Color(0xFFEAF5FC),
                             borderRadius: BorderRadius.circular(14),
                             border: Border.all(
-                              color: isSelected
+                              color: selected
                                   ? const Color(0xFF0879B9)
                                   : const Color(0xFFC8E0EF),
-                              width: isSelected ? 2.5 : 1,
+                              width: selected ? 2.5 : 1,
                             ),
                             boxShadow: [
                               BoxShadow(
-                                color: Colors.black.withOpacity(0.04),
+                                color: Colors.black.withOpacity(.04),
                                 blurRadius: 8,
                                 offset: const Offset(0, 3),
                               ),
@@ -526,23 +571,18 @@ class _HomeScreenState extends State<HomeScreen> {
                           child: Column(
                             mainAxisAlignment: MainAxisAlignment.center,
                             children: [
-                              Icon(
-                                item.icon,
-                                size: 42,
-                                color: const Color(0xFF0879B9),
-                              ),
+                              Icon(item.icon, size: 42,
+                                  color: const Color(0xFF0879B9)),
                               const SizedBox(height: 10),
-                              Text(
-                                item.title,
-                                textAlign: TextAlign.center,
-                                style: TextStyle(
-                                  fontSize: 16,
-                                  fontWeight: isSelected
-                                      ? FontWeight.bold
-                                      : FontWeight.w600,
-                                  color: const Color(0xFF17445F),
-                                ),
-                              ),
+                              Text(item.title,
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(
+                                    fontSize: 16,
+                                    fontWeight: selected
+                                        ? FontWeight.bold
+                                        : FontWeight.w600,
+                                    color: const Color(0xFF17445F),
+                                  )),
                             ],
                           ),
                         ),
@@ -554,26 +594,18 @@ class _HomeScreenState extends State<HomeScreen> {
                 SizedBox(
                   width: double.infinity,
                   child: FilledButton(
-                    onPressed: _selectedModel == null ? null : _openOrderDialog,
+                    onPressed: _selectedModel == null ? null : _openOrder,
                     style: FilledButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(vertical: 16),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                    ),
+                        padding: const EdgeInsets.symmetric(vertical: 16)),
                     child: const Row(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
                         Icon(Icons.shopping_cart_rounded,
                             color: Color(0xFF39D98A), size: 22),
                         SizedBox(width: 10),
-                        Text(
-                          'Commander',
-                          style: TextStyle(
-                            fontSize: 17,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
+                        Text('Commander',
+                            style: TextStyle(
+                                fontSize: 17, fontWeight: FontWeight.bold)),
                       ],
                     ),
                   ),
@@ -587,59 +619,125 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 }
 
-// ============================================================================
-// HISTORIQUE DES COMMANDES
-// Écran prêt à être relié à public.commandes via Supabase.
-// ============================================================================
-class OrderHistoryScreen extends StatelessWidget {
+class OrderHistoryScreen extends StatefulWidget {
   const OrderHistoryScreen({super.key});
+  @override
+  State<OrderHistoryScreen> createState() => _OrderHistoryScreenState();
+}
+
+class _OrderHistoryScreenState extends State<OrderHistoryScreen> {
+  late Future<List<Map<String, dynamic>>> _orders;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  void _load() {
+    _orders = supabase
+        .from('commandes')
+        .select()
+        .eq('client_id', supabase.auth.currentUser!.id)
+        .order('created_at', ascending: false);
+  }
+
+  String _date(dynamic value) {
+    if (value == null) return '';
+    final parsed = DateTime.tryParse(value.toString());
+    if (parsed == null) return value.toString();
+    final local = parsed.toLocal();
+    return '${local.day.toString().padLeft(2, '0')}/'
+        '${local.month.toString().padLeft(2, '0')}/${local.year} '
+        '${local.hour.toString().padLeft(2, '0')}:'
+        '${local.minute.toString().padLeft(2, '0')}';
+  }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Historique des commandes')),
-      body: Center(
-        child: Padding(
-          padding: const EdgeInsets.all(28),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: const [
-              Icon(Icons.receipt_long_rounded, size: 64, color: Color(0xFF0879B9)),
-              SizedBox(height: 16),
-              Text('Aucune commande affichée',
-                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-              SizedBox(height: 8),
-              Text(
-                'Votre historique apparaîtra ici dès que les commandes seront enregistrées et récupérées depuis Supabase.',
-                textAlign: TextAlign.center,
-                style: TextStyle(color: Colors.black54, height: 1.4),
-              ),
-            ],
+      appBar: AppBar(
+        title: const Text('Historique des commandes'),
+        actions: [
+          IconButton(
+            tooltip: 'Actualiser',
+            onPressed: () => setState(_load),
+            icon: const Icon(Icons.refresh),
           ),
-        ),
+        ],
+      ),
+      body: FutureBuilder<List<Map<String, dynamic>>>(
+        future: _orders,
+        builder: (context, snapshot) {
+          if (snapshot.connectionState != ConnectionState.done) {
+            return const Center(child: CircularProgressIndicator());
+          }
+          if (snapshot.hasError) {
+            return Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Text('Erreur de chargement : ${snapshot.error}',
+                    textAlign: TextAlign.center),
+              ),
+            );
+          }
+          final orders = snapshot.data ?? [];
+          if (orders.isEmpty) {
+            return const Center(
+              child: Padding(
+                padding: EdgeInsets.all(24),
+                child: Text('Aucune commande pour le moment.',
+                    textAlign: TextAlign.center),
+              ),
+            );
+          }
+          return ListView.separated(
+            padding: const EdgeInsets.all(16),
+            itemCount: orders.length,
+            separatorBuilder: (_, __) => const SizedBox(height: 10),
+            itemBuilder: (context, index) {
+              final order = orders[index];
+              final isProposal = order['type_commande'] == 'proposal';
+              final model = isProposal
+                  ? (order['proposed_model'] ?? 'Proposition')
+                  : order['model'];
+              final brand = isProposal
+                  ? order['proposed_brand']
+                  : order['brand'];
+              final amount = order['total_price'];
+              return Card(
+                child: ListTile(
+                  leading: CircleAvatar(
+                    child: Icon(isProposal
+                        ? Icons.lightbulb_outline
+                        : Icons.receipt_long),
+                  ),
+                  title: Text('$model${brand == null ? '' : ' • $brand'}'),
+                  subtitle: Text(
+                    '${isProposal ? 'Proposition' : 'Quantité : ${order['quantity']}'}'
+                    '\nStatut : ${order['status']}'
+                    '\n${_date(order['created_at'])}',
+                  ),
+                  isThreeLine: true,
+                  trailing: amount == null
+                      ? null
+                      : Text('$amount FC',
+                          style: const TextStyle(
+                              fontWeight: FontWeight.bold,
+                              color: Color(0xFF0879B9))),
+                ),
+              );
+            },
+          );
+        },
       ),
     );
   }
 }
 
-// ============================================================================
-// PROFIL CLIENT : consultation et modification des coordonnées
-// ============================================================================
 class ProfileDialog extends StatefulWidget {
-  final String username;
-  final String phone;
-  final String avenue;
-  final String streetNumber;
-  final int floor;
-
-  const ProfileDialog({
-    super.key,
-    required this.username,
-    required this.phone,
-    required this.avenue,
-    required this.streetNumber,
-    required this.floor,
-  });
+  final Map<String, dynamic> profile;
+  const ProfileDialog({super.key, required this.profile});
 
   @override
   State<ProfileDialog> createState() => _ProfileDialogState();
@@ -655,11 +753,16 @@ class _ProfileDialogState extends State<ProfileDialog> {
   @override
   void initState() {
     super.initState();
-    _username = TextEditingController(text: widget.username);
-    _phone = TextEditingController(text: widget.phone);
-    _avenue = TextEditingController(text: widget.avenue);
-    _number = TextEditingController(text: widget.streetNumber);
-    _floor = TextEditingController(text: widget.floor.toString());
+    _username = TextEditingController(
+        text: widget.profile['username']?.toString() ?? '');
+    _phone = TextEditingController(
+        text: widget.profile['phone']?.toString() ?? '');
+    _avenue = TextEditingController(
+        text: widget.profile['avenue']?.toString() ?? '');
+    _number = TextEditingController(
+        text: widget.profile['street_number']?.toString() ?? '');
+    _floor = TextEditingController(
+        text: widget.profile['floor']?.toString() ?? '0');
   }
 
   @override
@@ -673,21 +776,23 @@ class _ProfileDialogState extends State<ProfileDialog> {
   }
 
   void _save() {
-    final floorValue = int.tryParse(_floor.text.trim());
-    if (_username.text.trim().isEmpty || _phone.text.trim().isEmpty ||
-        _avenue.text.trim().isEmpty || _number.text.trim().isEmpty ||
-        floorValue == null || floorValue < 0) {
+    final floor = int.tryParse(_floor.text.trim());
+    if (_username.text.trim().isEmpty ||
+        _avenue.text.trim().isEmpty ||
+        _number.text.trim().isEmpty ||
+        floor == null ||
+        floor < 0) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Veuillez vérifier toutes les informations.')),
+        const SnackBar(content: Text('Vérifie les informations saisies.')),
       );
       return;
     }
-    Navigator.of(context).pop(<String, dynamic>{
+    Navigator.pop(context, {
       'username': _username.text.trim(),
       'phone': _phone.text.trim(),
       'avenue': _avenue.text.trim(),
-      'streetNumber': _number.text.trim(),
-      'floor': floorValue,
+      'street_number': _number.text.trim(),
+      'floor': floor,
     });
   }
 
@@ -702,50 +807,86 @@ class _ProfileDialogState extends State<ProfileDialog> {
       content: SingleChildScrollView(
         child: SizedBox(
           width: 380,
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            TextField(controller: _username, decoration: const InputDecoration(labelText: 'Nom utilisateur')),
-            const SizedBox(height: 10),
-            TextField(controller: _phone, keyboardType: TextInputType.phone, decoration: const InputDecoration(labelText: 'Téléphone')),
-            const SizedBox(height: 10),
-            TextField(controller: _avenue, decoration: const InputDecoration(labelText: 'Avenue')),
-            const SizedBox(height: 10),
-            Row(children: [
-              Expanded(child: TextField(controller: _number, decoration: const InputDecoration(labelText: 'N°'))),
-              const SizedBox(width: 10),
-              Expanded(child: TextField(controller: _floor, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Étage'))),
-            ]),
-          ]),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: _username,
+                decoration: const InputDecoration(labelText: 'Nom utilisateur'),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: _phone,
+                readOnly: true,
+                decoration: const InputDecoration(
+                  labelText: 'Téléphone',
+                  helperText:
+                      'Le numéro est lié à la connexion et ne peut pas être modifié ici.',
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: _avenue,
+                decoration: const InputDecoration(labelText: 'Avenue'),
+              ),
+              const SizedBox(height: 10),
+              Row(children: [
+                Expanded(
+                  child: TextField(
+                    controller: _number,
+                    decoration: const InputDecoration(labelText: 'N°'),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: TextField(
+                    controller: _floor,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(labelText: 'Étage'),
+                  ),
+                ),
+              ]),
+            ],
+          ),
         ),
       ),
       actions: [
-        TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Annuler')),
+        TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Annuler')),
         FilledButton(onPressed: _save, child: const Text('Enregistrer')),
       ],
     );
   }
 }
 
-// ============================================================================
-// 3. POP-UP : COMMANDER / PROPOSER UN MODÈLE
-// ============================================================================
+class CatalogItem {
+  final String model;
+  final String brand;
+  final int unitPrice;
+  const CatalogItem({
+    required this.model,
+    required this.brand,
+    required this.unitPrice,
+  });
+
+  factory CatalogItem.fromMap(Map<String, dynamic> map) {
+    return CatalogItem(
+      model: map['model'].toString(),
+      brand: map['brand'].toString(),
+      unitPrice: (map['unit_price'] as num).toInt(),
+    );
+  }
+}
+
 class OrderPopupDialog extends StatefulWidget {
   final WaterModelType initialModel;
-  final String username;
-  final String phone;
-  final String fakeEmail;
-  final String avenue;
-  final String streetNumber;
-  final int floor;
+  final Map<String, dynamic> profile;
 
   const OrderPopupDialog({
     super.key,
     required this.initialModel,
-    required this.username,
-    required this.phone,
-    required this.fakeEmail,
-    required this.avenue,
-    required this.streetNumber,
-    required this.floor,
+    required this.profile,
   });
 
   @override
@@ -754,322 +895,325 @@ class OrderPopupDialog extends StatefulWidget {
 
 class _OrderPopupDialogState extends State<OrderPopupDialog> {
   late WaterModelType _selectedModel;
-  String? _selectedBrand;
-  int _unitPrice = 0;
-  int _quantity = 1;
+  List<CatalogItem> _catalog = [];
+  CatalogItem? _selectedProduct;
+  bool _loadingCatalog = true;
+  bool _saving = false;
 
-  // Contrôleurs utilisés lorsque le modèle est "Autre"
-  final _customModelController = TextEditingController();
-  final _customBrandController = TextEditingController();
-  final _customUnitPriceController = TextEditingController();
+  final _customModel = TextEditingController();
+  final _customBrand = TextEditingController();
+  final _customPrice = TextEditingController();
   final _quantityController = TextEditingController(text: '1');
 
+  int _quantity = 1;
   bool get _isOther => _selectedModel == WaterModelType.autre;
+  int get _total => (_selectedProduct?.unitPrice ?? 0) * _quantity;
+  List<CatalogItem> get _productsForModel => _catalog
+      .where((item) => item.model == _selectedModel.label)
+      .toList();
 
   @override
   void initState() {
     super.initState();
     _selectedModel = widget.initialModel;
-    _applyPresetForModel(_selectedModel);
-
-    _customUnitPriceController.addListener(_onCustomPriceChanged);
     _quantityController.addListener(_onQuantityChanged);
+    _loadCatalog();
   }
 
-  void _applyPresetForModel(WaterModelType model) {
-    if (model == WaterModelType.autre) {
-      _selectedBrand = null;
-      _unitPrice = int.tryParse(_customUnitPriceController.text) ?? 0;
-      return;
+  Future<void> _loadCatalog() async {
+    try {
+      final rows = await supabase
+          .from('catalogue')
+          .select('model, brand, unit_price')
+          .eq('active', true)
+          .order('model')
+          .order('brand');
+      final items = (rows as List)
+          .map((row) => CatalogItem.fromMap(row as Map<String, dynamic>))
+          .toList();
+      if (!mounted) return;
+      setState(() {
+        _catalog = items;
+        _loadingCatalog = false;
+        _selectFirstProduct();
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _loadingCatalog = false);
+      _showError('Impossible de charger le catalogue : $e');
     }
-
-    final brandsMap = kCatalogPrices[model] ?? {};
-    final firstBrand = brandsMap.keys.isNotEmpty ? brandsMap.keys.first : null;
-    _selectedBrand = firstBrand;
-    _unitPrice = firstBrand != null ? (brandsMap[firstBrand] ?? 0) : 0;
   }
 
-  void _onBrandChanged(String? brand) {
-    if (brand == null) return;
-    final brandsMap = kCatalogPrices[_selectedModel] ?? {};
-    setState(() {
-      _selectedBrand = brand;
-      _unitPrice = brandsMap[brand] ?? 0;
-    });
-  }
-
-  void _onCustomPriceChanged() {
-    if (!_isOther) return;
-    setState(() {
-      _unitPrice = int.tryParse(_customUnitPriceController.text) ?? 0;
-    });
+  void _selectFirstProduct() {
+    final items = _productsForModel;
+    _selectedProduct = items.isEmpty ? null : items.first;
   }
 
   void _onQuantityChanged() {
     final parsed = int.tryParse(_quantityController.text);
-    setState(() {
-      _quantity = (parsed != null && parsed > 0) ? parsed : 0;
-    });
-  }
-
-  void _updateQuantityStep(int delta) {
-    final next = (_quantity + delta) < 1 ? 1 : (_quantity + delta);
-    _quantityController.text = next.toString();
-  }
-
-  int get _totalPrice => _unitPrice * _quantity;
-
-  bool get _canValidate {
-    if (_quantity <= 0) return false;
-    if (_isOther) {
-      return _customModelController.text.trim().isNotEmpty &&
-          _customBrandController.text.trim().isNotEmpty &&
-          _unitPrice > 0;
+    if (mounted) {
+      setState(() => _quantity = parsed != null && parsed > 0 ? parsed : 0);
     }
-    return _selectedBrand != null && _unitPrice > 0;
   }
 
-  void _validate() {
-    if (!_canValidate) return;
-
-    final message = _isOther
-        ? 'Votre commande sera analysée et ce modèle proposé sera ajouté sous peu. Merci pour vos retours'
-        : 'Votre commande est en traitement, vous serez livré dans les 5 prochaines minutes';
-
-    // TODO: Envoyer vers Supabase (table orders) avec :
-    // - client : widget.username, widget.phone, widget.fakeEmail
-    // - adresse : widget.avenue, widget.streetNumber, widget.floor
-    // - produit : model, brand, unitPrice, quantity, totalPrice
-
-    Navigator.of(context).pop();
-
-    showDialog(
-      context: context,
-      builder: (_) => AlertDialog(
-        title: Text(_isOther ? 'Proposition envoyée' : 'Commande confirmée'),
-        content: Text(message),
-        actions: [
-          FilledButton(
-            onPressed: () => Navigator.of(context).pop(),
-            child: const Text('OK'),
-          ),
-        ],
-      ),
+  void _showError(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message), backgroundColor: Colors.red.shade700),
     );
+  }
+
+  bool get _canSubmit {
+    if (_saving || _quantity <= 0) return false;
+    if (_isOther) {
+      final price = int.tryParse(_customPrice.text.trim());
+      return _customModel.text.trim().isNotEmpty &&
+          _customBrand.text.trim().isNotEmpty &&
+          price != null &&
+          price > 0;
+    }
+    return _selectedProduct != null;
+  }
+
+  Future<void> _submit() async {
+    if (!_canSubmit) return;
+    setState(() => _saving = true);
+    try {
+      final address = {
+        'avenue': widget.profile['avenue'],
+        'street_number': widget.profile['street_number'],
+        'floor': widget.profile['floor'],
+      };
+
+      if (_isOther) {
+        // Le trigger SQL prepare_commande valide les champs de proposition,
+        // puis force model='Autre', brand/unit_price/total_price à NULL.
+        await supabase.from('commandes').insert({
+          'type_commande': 'proposal',
+          'model': 'Autre',
+          'quantity': _quantity,
+          'proposed_model': _customModel.text.trim(),
+          'proposed_brand': _customBrand.text.trim(),
+          'proposed_unit_price': int.parse(_customPrice.text.trim()),
+          ...address,
+        });
+      } else {
+        final product = _selectedProduct!;
+        // Le serveur relit le tarif actif et recalcule total_price.
+        // Aucun prix client n'est envoyé.
+        await supabase.from('commandes').insert({
+          'type_commande': 'purchase',
+          'model': product.model,
+          'brand': product.brand,
+          'quantity': _quantity,
+          ...address,
+        });
+      }
+
+      if (!mounted) return;
+      final proposal = _isOther;
+      Navigator.pop(context);
+      await showDialog(
+        context: context,
+        builder: (_) => AlertDialog(
+          title: Text(proposal ? 'Proposition envoyée' : 'Commande confirmée'),
+          content: Text(proposal
+              ? 'Votre proposition a été enregistrée et sera examinée.'
+              : 'Votre commande est enregistrée et sera traitée.'),
+          actions: [
+            FilledButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('OK'),
+            ),
+          ],
+        ),
+      );
+    } on PostgrestException catch (e) {
+      _showError('Supabase a refusé la commande : ${e.message}');
+    } catch (e) {
+      _showError('Erreur lors de l’enregistrement : $e');
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
   }
 
   @override
   void dispose() {
-    _customModelController.dispose();
-    _customBrandController.dispose();
-    _customUnitPriceController.dispose();
+    _customModel.dispose();
+    _customBrand.dispose();
+    _customPrice.dispose();
     _quantityController.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final availableBrands = _isOther
-        ? <String>[]
-        : (kCatalogPrices[_selectedModel]?.keys.toList() ?? <String>[]);
-
+    final availableProducts = _productsForModel;
     return AlertDialog(
       title: Text(_isOther ? 'Proposer un modèle' : 'Commander'),
       content: SingleChildScrollView(
         child: SizedBox(
           width: 380,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              // MODÈLE
-              const Text(
-                'Modèle',
-                style: TextStyle(fontWeight: FontWeight.w600),
-              ),
-              const SizedBox(height: 6),
-              DropdownButtonFormField<WaterModelType>(
-                value: _selectedModel,
-                decoration: const InputDecoration(
-                  border: OutlineInputBorder(),
-                  isDense: true,
-                ),
-                items: WaterModelType.values
-                    .map(
-                      (m) => DropdownMenuItem(
-                        value: m,
-                        child: Text(m.label),
-                      ),
-                    )
-                    .toList(),
-                onChanged: (value) {
-                  if (value == null) return;
-                  setState(() {
-                    _selectedModel = value;
-                    _applyPresetForModel(value);
-                  });
-                },
-              ),
-
-              if (_isOther) ...[
-                const SizedBox(height: 12),
-                TextFormField(
-                  controller: _customModelController,
-                  onChanged: (_) => setState(() {}),
-                  decoration: const InputDecoration(
-                    labelText: 'Nom du modèle proposé',
-                    border: OutlineInputBorder(),
-                    isDense: true,
-                  ),
-                ),
-              ],
-
-              const SizedBox(height: 12),
-
-              // MARQUE
-              const Text(
-                'Marque',
-                style: TextStyle(fontWeight: FontWeight.w600),
-              ),
-              const SizedBox(height: 6),
-              if (_isOther)
-                TextFormField(
-                  controller: _customBrandController,
-                  onChanged: (_) => setState(() {}),
-                  decoration: const InputDecoration(
-                    labelText: 'Marque',
-                    border: OutlineInputBorder(),
-                    isDense: true,
-                  ),
+          child: _loadingCatalog
+              ? const Padding(
+                  padding: EdgeInsets.all(28),
+                  child: Center(child: CircularProgressIndicator()),
                 )
-              else
-                DropdownButtonFormField<String>(
-                  value: _selectedBrand,
-                  decoration: const InputDecoration(
-                    border: OutlineInputBorder(),
-                    isDense: true,
-                  ),
-                  items: availableBrands
-                      .map(
-                        (brand) => DropdownMenuItem(
-                          value: brand,
-                          child: Text(brand),
+              : Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const Text('Modèle',
+                        style: TextStyle(fontWeight: FontWeight.w600)),
+                    const SizedBox(height: 6),
+                    DropdownButtonFormField<WaterModelType>(
+                      value: _selectedModel,
+                      decoration: const InputDecoration(isDense: true),
+                      items: WaterModelType.values
+                          .map((m) => DropdownMenuItem(
+                              value: m, child: Text(m.label)))
+                          .toList(),
+                      onChanged: _saving
+                          ? null
+                          : (value) {
+                              if (value == null) return;
+                              setState(() {
+                                _selectedModel = value;
+                                _selectFirstProduct();
+                              });
+                            },
+                    ),
+                    if (_isOther) ...[
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: _customModel,
+                        onChanged: (_) => setState(() {}),
+                        decoration: const InputDecoration(
+                            labelText: 'Nom du modèle proposé'),
+                      ),
+                    ],
+                    const SizedBox(height: 12),
+                    if (_isOther)
+                      TextField(
+                        controller: _customBrand,
+                        onChanged: (_) => setState(() {}),
+                        decoration:
+                            const InputDecoration(labelText: 'Marque'),
+                      )
+                    else if (availableProducts.isEmpty)
+                      const Text(
+                        'Aucun produit actif pour ce modèle dans le catalogue.',
+                        style: TextStyle(color: Colors.red),
+                      )
+                    else
+                      DropdownButtonFormField<CatalogItem>(
+                        value: _selectedProduct,
+                        decoration: const InputDecoration(
+                            labelText: 'Marque', isDense: true),
+                        items: availableProducts
+                            .map((p) => DropdownMenuItem(
+                                  value: p,
+                                  child: Text(p.brand),
+                                ))
+                            .toList(),
+                        onChanged: _saving
+                            ? null
+                            : (value) =>
+                                setState(() => _selectedProduct = value),
+                      ),
+                    const SizedBox(height: 12),
+                    if (_isOther)
+                      TextField(
+                        controller: _customPrice,
+                        keyboardType: TextInputType.number,
+                        onChanged: (_) => setState(() {}),
+                        decoration: const InputDecoration(
+                            labelText: 'Prix unitaire proposé (FC)'),
+                      )
+                    else
+                      InputDecorator(
+                        decoration: const InputDecoration(
+                            labelText: 'Prix unitaire (FC)', isDense: true),
+                        child: Text(
+                            _selectedProduct?.unitPrice.toString() ?? '—'),
+                      ),
+                    const SizedBox(height: 12),
+                    const Text('Quantité',
+                        style: TextStyle(fontWeight: FontWeight.w600)),
+                    Row(
+                      children: [
+                        IconButton.outlined(
+                          onPressed: _saving
+                              ? null
+                              : () {
+                                  final next =
+                                      (_quantity - 1).clamp(1, 999999);
+                                  _quantityController.text = '$next';
+                                },
+                          icon: const Icon(Icons.remove),
+                        ),
+                        Expanded(
+                          child: TextField(
+                            controller: _quantityController,
+                            keyboardType: TextInputType.number,
+                            textAlign: TextAlign.center,
+                            decoration:
+                                const InputDecoration(isDense: true),
+                          ),
+                        ),
+                        IconButton.outlined(
+                          onPressed: _saving
+                              ? null
+                              : () => _quantityController.text =
+                                  '${_quantity + 1}',
+                          icon: const Icon(Icons.add),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+                    if (!_isOther)
+                      Container(
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFF1F5F9),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            const Text('Prix total',
+                                style: TextStyle(fontWeight: FontWeight.bold)),
+                            Text('$_total FC',
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 17,
+                                  color: Color(0xFF0284C7),
+                                )),
+                          ],
                         ),
                       )
-                      .toList(),
-                  // Pour "Bidon 5L", une seule option ("Tout") est disponible
-                  onChanged:
-                      _selectedModel == WaterModelType.bidon5L ? null : _onBrandChanged,
-                ),
-
-              const SizedBox(height: 12),
-
-              // PRIX UNITAIRE (non modifiable sauf pour "Autre")
-              const Text(
-                'Prix unitaire',
-                style: TextStyle(fontWeight: FontWeight.w600),
-              ),
-              const SizedBox(height: 6),
-              if (_isOther)
-                TextFormField(
-                  controller: _customUnitPriceController,
-                  keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(
-                    hintText: 'Ex: 6000',
-                    border: OutlineInputBorder(),
-                    isDense: true,
-                  ),
-                )
-              else
-                TextFormField(
-                  key: ValueKey('unit_price_${_selectedModel.name}_$_selectedBrand'),
-                  initialValue: _unitPrice.toString(),
-                  readOnly: true,
-                  enabled: false,
-                  decoration: const InputDecoration(
-                    border: OutlineInputBorder(),
-                    filled: true,
-                    isDense: true,
-                  ),
-                ),
-
-              const SizedBox(height: 12),
-
-              // QUANTITÉ
-              const Text(
-                'Quantité',
-                style: TextStyle(fontWeight: FontWeight.w600),
-              ),
-              const SizedBox(height: 6),
-              Row(
-                children: [
-                  IconButton.outlined(
-                    onPressed: () => _updateQuantityStep(-1),
-                    icon: const Icon(Icons.remove),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: TextFormField(
-                      controller: _quantityController,
-                      keyboardType: TextInputType.number,
-                      textAlign: TextAlign.center,
-                      decoration: const InputDecoration(
-                        border: OutlineInputBorder(),
-                        isDense: true,
+                    else
+                      const Text(
+                        'Le montant proposé sera soumis à validation.',
+                        style: TextStyle(color: Colors.black54),
                       ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  IconButton.outlined(
-                    onPressed: () => _updateQuantityStep(1),
-                    icon: const Icon(Icons.add),
-                  ),
-                ],
-              ),
-
-              const SizedBox(height: 14),
-
-              // PRIX TOTAL (calcul automatique, non modifiable)
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFF1F5F9),
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: Colors.grey.shade300),
-                ),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    const Text(
-                      'Prix total',
-                      style: TextStyle(
-                        fontWeight: FontWeight.bold,
-                        fontSize: 15,
-                      ),
-                    ),
-                    Text(
-                      '$_totalPrice',
-                      style: const TextStyle(
-                        fontWeight: FontWeight.bold,
-                        fontSize: 17,
-                        color: Color(0xFF0284C7),
-                      ),
-                    ),
                   ],
                 ),
-              ),
-            ],
-          ),
         ),
       ),
       actions: [
         TextButton(
-          onPressed: () => Navigator.of(context).pop(),
+          onPressed: _saving ? null : () => Navigator.pop(context),
           child: const Text('Annuler'),
         ),
         FilledButton(
-          onPressed: _canValidate ? _validate : null,
-          child: const Text('Valider'),
+          onPressed: _canSubmit ? _submit : null,
+          child: _saving
+              ? const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2))
+              : const Text('Valider'),
         ),
       ],
     );
