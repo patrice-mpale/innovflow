@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'local_storage.dart';
+
 const String supabaseUrl = 'https://ptwbrjrautbwdbpbfupd.supabase.co';
 const String supabaseAnonKey =
     'sb_publishable_--TjQOhr4xHdSlXcKrq6SA_28ruZ9OP';
@@ -66,6 +68,21 @@ class TombdoPwaApp extends StatelessWidget {
 class AuthGate extends StatelessWidget {
   const AuthGate({super.key});
 
+  /// Serveur d'abord ; copie locale si le serveur est injoignable.
+  Future<Map<String, dynamic>> _loadProfile(String userId) async {
+    try {
+      final profile =
+          await supabase.from('clients').select().eq('id', userId).single();
+      await LocalStore.saveJson(LocalStore.profileKey(userId), profile);
+      return profile;
+    } catch (_) {
+      final cached =
+          await LocalStore.readMap(LocalStore.profileKey(userId));
+      if (cached != null) return cached;
+      rethrow;
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return StreamBuilder<AuthState>(
@@ -75,7 +92,7 @@ class AuthGate extends StatelessWidget {
         if (user == null) return const LoginScreen();
         return FutureBuilder<Map<String, dynamic>>(
           key: ValueKey(user.id),
-          future: supabase.from('clients').select().eq('id', user.id).single(),
+          future: _loadProfile(user.id),
           builder: (context, profileSnapshot) {
             if (profileSnapshot.connectionState != ConnectionState.done) {
               return const Scaffold(
@@ -150,6 +167,21 @@ class _LoginScreenState extends State<LoginScreen> {
   bool _obscurePassword = true;
 
   @override
+  void initState() {
+    super.initState();
+    _restorePhone();
+  }
+
+  Future<void> _restorePhone() async {
+    final phone = await LocalStore.readPhone();
+    if (!mounted || phone == null || _phone.text.isNotEmpty) return;
+    setState(() {
+      _phone.text = phone;
+      _isRegister = false;
+    });
+  }
+
+  @override
   void dispose() {
     _username.dispose();
     _phone.dispose();
@@ -194,6 +226,8 @@ class _LoginScreenState extends State<LoginScreen> {
           },
         );
 
+        await LocalStore.savePhone(phone);
+
         if (response.session == null) {
           _showMessage(
             'Compte créé. La confirmation e-mail semble activée dans Supabase. '
@@ -208,6 +242,7 @@ class _LoginScreenState extends State<LoginScreen> {
           email: syntheticEmail,
           password: password,
         );
+        await LocalStore.savePhone(phone);
       }
       // AuthGate prend le relais grâce au flux de session Supabase.
     } on AuthException catch (e) {
@@ -446,10 +481,17 @@ class _HomeScreenState extends State<HomeScreen> {
         'street_number': updated['street_number'],
         'floor': updated['floor'],
       }).eq('id', supabase.auth.currentUser!.id);
+      await LocalStore.saveJson(
+        LocalStore.profileKey(supabase.auth.currentUser!.id),
+        {..._profile, ...updated},
+      );
+      if (!mounted) return;
       setState(() => _profile = {..._profile, ...updated});
       _showSnack('Profil mis à jour sur le serveur.', error: false);
     } on PostgrestException catch (e) {
       _showSnack('Impossible de mettre à jour le profil : ${e.message}');
+    } catch (e) {
+      _showSnack('Connexion impossible, profil non modifié.');
     }
   }
 
@@ -462,6 +504,8 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> _logout() async {
     try {
+      final userId = supabase.auth.currentUser?.id;
+      if (userId != null) await LocalStore.clearUser(userId);
       await supabase.auth.signOut();
     } catch (e) {
       _showSnack('Erreur lors de la déconnexion : $e');
@@ -635,11 +679,25 @@ class _OrderHistoryScreenState extends State<OrderHistoryScreen> {
   }
 
   void _load() {
-    _orders = supabase
-        .from('commandes')
-        .select()
-        .eq('client_id', supabase.auth.currentUser!.id)
-        .order('created_at', ascending: false);
+    _orders = _fetchOrders();
+  }
+
+  Future<List<Map<String, dynamic>>> _fetchOrders() async {
+    final userId = supabase.auth.currentUser!.id;
+    final key = LocalStore.ordersKey(userId);
+    try {
+      final rows = await supabase
+          .from('commandes')
+          .select()
+          .eq('client_id', userId)
+          .order('created_at', ascending: false);
+      await LocalStore.saveJson(key, rows);
+      return rows;
+    } catch (_) {
+      final cached = await LocalStore.readList(key);
+      if (cached != null) return cached;
+      rethrow;
+    }
   }
 
   String _date(dynamic value) {
@@ -922,14 +980,22 @@ class _OrderPopupDialogState extends State<OrderPopupDialog> {
 
   Future<void> _loadCatalog() async {
     try {
-      final rows = await supabase
-          .from('catalogue')
-          .select('model, brand, unit_price')
-          .eq('active', true)
-          .order('model')
-          .order('brand');
-      final items = (rows as List)
-          .map((row) => CatalogItem.fromMap(row as Map<String, dynamic>))
+      List<Map<String, dynamic>> rows;
+      try {
+        rows = await supabase
+            .from('catalogue')
+            .select('model, brand, unit_price')
+            .eq('active', true)
+            .order('model')
+            .order('brand');
+        await LocalStore.saveJson(LocalStore.catalogKey, rows);
+      } catch (_) {
+        final cached = await LocalStore.readList(LocalStore.catalogKey);
+        if (cached == null) rethrow;
+        rows = cached;
+      }
+      final items = rows
+          .map(CatalogItem.fromMap)
           .toList();
       if (!mounted) return;
       setState(() {

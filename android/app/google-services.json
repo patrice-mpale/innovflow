@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "257455055808",
+    "project_id": "tombdo",
+    "storage_bucket": "tombdo.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:257455055808:android:3992182b562967a02c1e25",
+        "android_client_info": {
+          "package_name": "com.yunidit.tombdo"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyA0uywOzdeJav0nKD5DYwt4bhvRbQvrKdM"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
