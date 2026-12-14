@@ -1,11 +1,11 @@
 {
-    "name": "innovflow",
-    "short_name": "innovflow",
+    "name": "Tombdo",
+    "short_name": "Tombdo",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#0175C2",
-    "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
+    "background_color": "#F3F8FC",
+    "theme_color": "#0879B9",
+    "description": "Commandez votre eau avec Tombdo.",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [

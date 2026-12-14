@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import 'local_storage.dart';
 
@@ -524,6 +525,19 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  Future<void> _contactUs() async {
+    final url = Uri.https('wa.me', '/243845755780',
+        {'text': 'Bonjour, je vous contacte depuis Tombdo.'});
+    var opened = false;
+    try {
+      opened = await launchUrl(url, mode: LaunchMode.externalApplication);
+    } catch (_) {}
+    if (!opened && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('WhatsApp : +243 845 755 780')));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final cards = [
@@ -574,7 +588,12 @@ class _HomeScreenState extends State<HomeScreen> {
             child: Column(
               children: [
                 Expanded(
-                  child: GridView.builder(
+                  child: SingleChildScrollView(
+                    child: Column(
+                      children: [
+                        GridView.builder(
+                    shrinkWrap: true,
+                    physics: const NeverScrollableScrollPhysics(),
                     itemCount: cards.length,
                     gridDelegate:
                         const SliverGridDelegateWithFixedCrossAxisCount(
@@ -632,6 +651,27 @@ class _HomeScreenState extends State<HomeScreen> {
                         ),
                       );
                     },
+                  ),
+                        const SizedBox(height: 40),
+                        SizedBox(
+                          width: double.infinity,
+                          child: FilledButton.icon(
+                            onPressed: _contactUs,
+                            style: FilledButton.styleFrom(
+                              backgroundColor: const Color(0xFF128C4A),
+                              foregroundColor: Colors.white,
+                              padding:
+                                  const EdgeInsets.symmetric(vertical: 16),
+                            ),
+                            icon: const Icon(Icons.chat_rounded),
+                            label: const Text('Nous contacter',
+                                style: TextStyle(
+                                    fontSize: 17,
+                                    fontWeight: FontWeight.bold)),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
                 const SizedBox(height: 16),
