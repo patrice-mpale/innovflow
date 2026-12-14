@@ -3,7 +3,7 @@
     "short_name": "Tombdo",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#F3F8FC",
+    "background_color": "#FFFFFF",
     "theme_color": "#0879B9",
     "description": "Commandez votre eau avec Tombdo.",
     "orientation": "portrait-primary",
