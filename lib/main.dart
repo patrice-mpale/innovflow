@@ -3,6 +3,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'local_storage.dart';
+import 'push.dart';
 
 const String supabaseUrl = 'https://ptwbrjrautbwdbpbfupd.supabase.co';
 const String supabaseAnonKey =
@@ -13,6 +14,7 @@ final SupabaseClient supabase = Supabase.instance.client;
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Supabase.initialize(url: supabaseUrl, anonKey: supabaseAnonKey);
+  await initPush();
   runApp(const TombdoPwaApp());
 }
 
@@ -466,6 +468,18 @@ class _HomeScreenState extends State<HomeScreen> {
   void initState() {
     super.initState();
     _profile = Map<String, dynamic>.from(widget.profile);
+    isAdmin().then((value) {
+      if (mounted) setState(() => _isAdmin = value);
+    });
+  }
+
+  bool _isAdmin = false;
+
+  Future<void> _enablePush() async {
+    final message = await enablePush();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
   }
 
   Future<void> _openProfile() async {
@@ -507,6 +521,7 @@ class _HomeScreenState extends State<HomeScreen> {
     try {
       final userId = supabase.auth.currentUser?.id;
       if (userId != null) await LocalStore.clearUser(userId);
+      await removeCurrentPushToken();
       await supabase.auth.signOut();
     } catch (e) {
       _showSnack('Erreur lors de la déconnexion : $e');
@@ -573,6 +588,12 @@ class _HomeScreenState extends State<HomeScreen> {
           ],
         ),
         actions: [
+          if (_isAdmin)
+            IconButton(
+              tooltip: 'Activer les notifications',
+              icon: const Icon(Icons.notifications_active_outlined),
+              onPressed: _enablePush,
+            ),
           IconButton(
             tooltip: 'Déconnexion',
             icon: const Icon(Icons.logout_rounded),
